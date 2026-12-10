@@ -1,4 +1,4 @@
-/* ============================ popup.js (v1.5.0) ============================ */
+/* ============================ popup.js (v1.6.0) ============================ */
 'use strict';
 
 const DEFAULTS = {
@@ -33,6 +33,15 @@ const PROVIDERS = {
     keyLabel: 'API Key',
     keyPlaceholder: 'sk-...（DeepSeek 开放平台创建）',
     hint: 'DeepSeek 官方接口，OpenAI 兼容。deepseek-chat 更快，deepseek-reasoner 会多思考几秒。'
+  },
+  deepl: {
+    label: 'DeepL',
+    base: 'https://api-free.deepl.com',
+    model: 'prefer_quality_optimized',
+    models: ['prefer_quality_optimized', 'quality_optimized', 'latency_optimized', 'classic'],
+    keyLabel: 'DeepL API Key',
+    keyPlaceholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx（免费版以 :fx 结尾）',
+    hint: 'DeepL 官方接口。免费版 Key 以「:fx」结尾、走 api-free.deepl.com；Pro Key 走 api.deepl.com，地址填错会自动纠正。Model 选 prefer_quality_optimized 用新一代模型（不支持时自动回退）；填 classic 则不指定模型。语气会映射成 formality（西/法生效）。'
   },
   baidu: {
     label: '百度千帆 ERNIE',
@@ -518,7 +527,7 @@ function adviceFor(d) {
     return '空格触发是关的：要么打开它，要么用 ' + (c.hotkey || 'Alt+T') + ' 触发。';
   }
   if (d.ok && d.el && d.el.editor === 'lexical') {
-    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.5.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
+    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.6.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
   }
   if (d.ok && d.el && !d.el.selectionInside) {
     return '光标不在输入框内：先在输入框里点一下，输入中文再按空格。';

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boss翻译助手 · 设置</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <div class="logo">译</div>
+      <div class="brand-text">
+        <h1>Boss翻译助手</h1>
+        <p>输入中文 · 秒变 English / Español / Français / العربية</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <section class="card">
+      <div class="card-title">
+        <h2>默认目标语言</h2>
+        <span class="tip">空格与快捷键触发时使用</span>
+      </div>
+      <div class="seg seg-4" id="langSeg" role="group" aria-label="默认目标语言">
+        <button type="button" class="seg-btn" data-value="en">
+          <span class="seg-main">英语</span>
+          <span class="seg-sub">English</span>
+        </button>
+        <button type="button" class="seg-btn" data-value="es">
+          <span class="seg-main">西班牙语</span>
+          <span class="seg-sub">Español</span>
+        </button>
+        <button type="button" class="seg-btn" data-value="fr">
+          <span class="seg-main">法语</span>
+          <span class="seg-sub">Français</span>
+        </button>
+        <button type="button" class="seg-btn" data-value="ar">
+          <span class="seg-main">阿拉伯语</span>
+          <span class="seg-sub">العربية</span>
+        </button>
+      </div>
+      <p class="hint">页面里按快捷键 <b class="kbd">Alt + L</b> 可随时切到下一个已启用语言，不用回这里改。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-title">
+        <h2>翻译语气</h2>
+        <span class="tip">影响用词与句式</span>
+      </div>
+      <div class="seg" id="toneSeg" role="group" aria-label="翻译语气">
+        <button type="button" class="seg-btn" data-value="casual">
+          <span class="seg-main">自然日常</span>
+          <span class="seg-sub">口语 / 聊天</span>
+        </button>
+        <button type="button" class="seg-btn" data-value="business">
+          <span class="seg-main">商务正式</span>
+          <span class="seg-sub">邮件 / 合同</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-title">
+        <h2>翻译接口</h2>
+        <span class="tip">选择服务商</span>
+      </div>
+
+      <div class="provider-grid" id="providerGrid" role="group" aria-label="服务商">
+        <button type="button" class="prov-btn" data-value="deepseek">
+          <b>DeepSeek</b><i>deepseek-chat</i>
+        </button>
+        <button type="button" class="prov-btn" data-value="baidu">
+          <b>百度千帆</b><i>ERNIE 4.5</i>
+        </button>
+        <button type="button" class="prov-btn" data-value="openai">
+          <b>OpenAI</b><i>gpt-4o-mini</i>
+        </button>
+        <button type="button" class="prov-btn" data-value="custom">
+          <b>自定义</b><i>OpenAI 兼容</i>
+        </button>
+      </div>
+
+      <label class="field">
+        <span class="label">Base URL</span>
+        <input id="apiBase" type="text" autocomplete="off" spellcheck="false"
+               placeholder="https://api.deepseek.com/v1">
+      </label>
+
+      <label class="field">
+        <span class="label" id="keyLabel">API Key</span>
+        <span class="input-wrap">
+          <input id="apiKey" type="password" autocomplete="off" spellcheck="false"
+                 placeholder="sk-...">
+          <button id="toggleKey" type="button" class="eye" title="显示 / 隐藏">显示</button>
+        </span>
+      </label>
+
+      <label class="field" id="secretField" hidden>
+        <span class="label">Secret Key（旧版 AK/SK 模式，可留空）</span>
+        <span class="input-wrap">
+          <input id="secretKey" type="password" autocomplete="off" spellcheck="false"
+                 placeholder="留空则走千帆 v2（只填 API Key 即可）">
+          <button id="toggleSecret" type="button" class="eye" title="显示 / 隐藏">显示</button>
+        </span>
+      </label>
+
+      <label class="field">
+        <span class="label">Model Name</span>
+        <input id="model" type="text" autocomplete="off" spellcheck="false"
+               list="modelList" placeholder="deepseek-chat">
+        <datalist id="modelList"></datalist>
+      </label>
+
+      <p class="hint" id="providerHint"></p>
+
+      <div class="row">
+        <button id="testBtn" type="button" class="btn ghost">测试连接</button>
+        <button id="resetTokenBtn" type="button" class="btn ghost small" hidden>重置百度 Token</button>
+      </div>
+      <p class="result" id="testResult"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-title">
+        <h2>触发方式</h2>
+        <span class="tip">可多选</span>
+      </div>
+
+      <label class="switch">
+        <input id="spaceEnabled" type="checkbox">
+        <span class="track"><span class="knob"></span></span>
+        <span class="switch-text">
+          <b>空格触发 <span class="badge">推荐</span></b>
+          <i>输入完中文按一下 <b class="kbd">空格</b>，直接翻译成默认语言</i>
+        </span>
+      </label>
+
+      <label class="switch">
+        <input id="suffixEnabled" type="checkbox">
+        <span class="track"><span class="knob"></span></span>
+        <span class="switch-text">
+          <b>后缀触发</b>
+          <i>输入中文后加 <code>//en</code> <code>//es</code> <code>//fr</code> <code>//ar</code> 自动翻译</i>
+        </span>
+      </label>
+
+      <label class="switch">
+        <input id="hotkeyEnabled" type="checkbox">
+        <span class="track"><span class="knob"></span></span>
+        <span class="switch-text">
+          <b>快捷键触发</b>
+          <i>聚焦输入框按快捷键翻译，再按一次切换语言</i>
+        </span>
+      </label>
+
+      <div class="field inline">
+        <span class="label">翻译快捷键</span>
+        <select id="hotkey">
+          <option value="alt+t">Alt + T</option>
+          <option value="ctrl+shift+e">Ctrl / Cmd + Shift + E</option>
+          <option value="alt+q">Alt + Q</option>
+          <option value="ctrl+shift+t">Ctrl / Cmd + Shift + T</option>
+        </select>
+      </div>
+
+      <label class="switch">
+        <input id="langHotkeyEnabled" type="checkbox">
+        <span class="track"><span class="knob"></span></span>
+        <span class="switch-text">
+          <b>语言切换快捷键 <span class="badge">推荐</span></b>
+          <i>已翻译 → 立刻切到下一种语言重译；中文草稿 → 只切下次要翻成的语言</i>
+        </span>
+      </label>
+
+      <div class="field inline">
+        <span class="label">切换语言快捷键</span>
+        <select id="langHotkey">
+          <option value="alt+l">Alt + L</option>
+          <option value="ctrl+shift+l">Ctrl / Cmd + Shift + L</option>
+          <option value="alt+k">Alt + K</option>
+          <option value="alt+shift+l">Alt + Shift + L</option>
+        </select>
+      </div>
+      <p class="hint">
+        空格触发的防误触规则：文本内部已有空格（说明你在分段书写）不触发；光标不在末尾不触发；拼音未上屏不触发。
+        只想打空格却触发了，按 <code>Ctrl+Z</code> 或点提示上的「还原」即可。翻译完成后点提示上的语言按钮可展开 EN / ES / FR / AR 直接换语言。
+      </p>
+    </section>
+
+    <section class="card">
+      <div class="card-title">
+        <h2>启用的语言</h2>
+        <span class="tip">决定胶囊菜单与 Alt+L 循环的范围</span>
+      </div>
+      <div class="lang-chips" id="langChips" role="group" aria-label="启用的语言">
+        <label class="chip"><input type="checkbox" value="en"><span>英语 EN</span></label>
+        <label class="chip"><input type="checkbox" value="es"><span>西班牙语 ES</span></label>
+        <label class="chip"><input type="checkbox" value="fr"><span>法语 FR</span></label>
+        <label class="chip"><input type="checkbox" value="ar"><span>阿拉伯语 AR</span></label>
+      </div>
+      <p class="hint">至少保留一种。只做英西的人可以把法/阿去掉，菜单更短、按键更快。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-title">
+        <h2>诊断</h2>
+        <span class="tip">翻译没反应时用</span>
+      </div>
+      <div class="row">
+        <button id="diagBtn" type="button" class="btn ghost small">诊断当前输入框</button>
+      </div>
+      <p class="result diag" id="diagResult"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-title">
+        <h2>缓存</h2>
+      </div>
+      <label class="switch">
+        <input id="cacheEnabled" type="checkbox">
+        <span class="track"><span class="knob"></span></span>
+        <span class="switch-text">
+          <b>启用翻译缓存</b>
+          <i>相同文本 + 相同语言 + 相同模型不重复消耗 Token</i>
+        </span>
+      </label>
+      <div class="row">
+        <button id="clearCacheBtn" type="button" class="btn ghost small">清空缓存</button>
+        <span id="cacheResult" class="result"></span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <button id="saveBtn" type="button" class="btn primary">保存设置</button>
+    <span id="saveStatus" class="status"></span>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

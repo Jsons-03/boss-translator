@@ -663,6 +663,69 @@ async function callDeepl(settings, text, target, tone) {
   return out;
 }
 
+/** 查询本月字符用量：GET /v2/usage → { character_count, character_limit } */
+async function handleDeeplUsage(msg) {
+  const s = await getSettings();
+  if (msg && typeof msg.apiKey === 'string') s.apiKey = msg.apiKey.trim();
+  if (msg && typeof msg.apiBase === 'string' && msg.apiBase.trim()) s.apiBase = msg.apiBase.trim();
+
+  if (!s.apiKey) return { ok: false, code: 'NO_API_KEY', error: ERR_MSG.NO_API_KEY };
+
+  const endpoint = deeplBase(s) + '/v2/usage';
+  let resp, raw;
+  try {
+    resp = await fetchWithTimeout(endpoint, {
+      method: 'GET',
+      headers: { Authorization: 'DeepL-Auth-Key ' + s.apiKey }
+    }, 20000);
+    raw = await readText(resp);
+  } catch (err) {
+    if (err instanceof TranslateError) {
+      return { ok: false, code: err.code, error: err.message, detail: err.detail };
+    }
+    return { ok: false, code: 'UNKNOWN', error: '查询失败：' + ((err && err.message) || err) };
+  }
+
+  if (!resp.ok) {
+    let detail = raw.slice(0, 200);
+    try {
+      const j = JSON.parse(raw);
+      if (j && j.message) detail = String(j.message);
+    } catch (e) { /* 保留原文 */ }
+    if (resp.status === 401 || resp.status === 403) {
+      return { ok: false, code: 'DEEPL_AUTH', error: ERR_MSG.DEEPL_AUTH, detail };
+    }
+    if (resp.status === 456) {
+      return { ok: false, code: 'DEEPL_QUOTA', error: ERR_MSG.DEEPL_QUOTA, detail };
+    }
+    if (resp.status === 429) return { ok: false, code: 'RATE', error: ERR_MSG.RATE, detail };
+    if (resp.status >= 500) return { ok: false, code: 'SERVER', error: ERR_MSG.SERVER, detail };
+    return { ok: false, code: 'HTTP', error: `接口返回异常状态（${resp.status}）`, detail };
+  }
+
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    return { ok: false, code: 'BAD_JSON', error: ERR_MSG.BAD_JSON, detail: raw.slice(0, 160) };
+  }
+  if (!data || typeof data.character_count !== 'number') {
+    return { ok: false, code: 'BAD_RESP', error: ERR_MSG.BAD_RESP, detail: raw.slice(0, 160) };
+  }
+
+  const used = Number(data.character_count) || 0;
+  const limit = Number(data.character_limit) || 0;
+  return {
+    ok: true,
+    used,
+    limit,
+    remaining: Math.max(0, limit - used),
+    percent: limit > 0 ? Math.round((used / limit) * 1000) / 10 : 0,
+    free: /:fx\s*$/i.test(s.apiKey),
+    endpoint
+  };
+}
+
 /* ------------------------------ 统一入口 ------------------------------ */
 async function callTranslateAPI(settings, text, target, tone) {
   if (settings.provider === 'deepl') {
@@ -747,6 +810,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.storage.local.remove(BAIDU_TOKEN_STORAGE_KEY)
       .then(() => sendResponse({ ok: true }))
       .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === 'DEEPL_USAGE') {
+    handleDeeplUsage(msg)
+      .then(sendResponse)
+      .catch((e) => sendResponse({ ok: false, code: 'INTERNAL', error: '后台内部错误：' + ((e && e.message) || e) }));
     return true;
   }
 

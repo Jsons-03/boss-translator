@@ -1239,7 +1239,7 @@
   function buildDiagnostics() {
     const info = {
       ok: false,
-      version: '1.5.0',
+      version: '1.6.0',
       url: location.href,
       cfg: {
         spaceEnabled: !!cfg.spaceEnabled,

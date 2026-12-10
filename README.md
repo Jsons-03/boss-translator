@@ -28,7 +28,7 @@
 | 富文本支持 | `contenteditable` 三策略写入（模拟粘贴 / `execCommand` / `beforeinput`）+ 写入后校验，兼容 WhatsApp Web 的 Lexical 编辑器 |
 | 阿语 RTL | 阿拉伯语译文自动设 `dir="rtl"`（混排 `auto`），还原时方向一并回滚 |
 | 诊断面板 | 设置页一键读取当前输入框结构，定位"为什么不触发 / 为什么没变化" |
-| 多厂商接口 | DeepSeek / 百度千帆 v2 / 百度旧版 AK-SK / OpenAI / 自定义 OpenAI 兼容网关 |
+| 多厂商接口 | DeepL（含新一代模型）/ DeepSeek / 百度千帆 v2 / 百度旧版 AK-SK / OpenAI / 自定义 OpenAI 兼容网关 |
 | 状态提示 | Shadow DOM 悬浮胶囊：翻译中 / 已翻译 / 错误原因，样式与网页彻底隔离 |
 | 缓存 | 厂商 + 文本 + 语言 + 语气 + 模型 + Prompt 版本 六维指纹 LRU（上限 400 条） |
 | 架构安全 | 网络请求只在 `background.js` 发起，Content Script 零跨域请求 |
@@ -92,11 +92,25 @@ Boss翻译助手/
 | 服务商 | Base URL | 默认 Model | 需要填 |
 | --- | --- | --- | --- |
 | **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat` | API Key |
+| **DeepL** | `https://api-free.deepl.com` | `prefer_quality_optimized` | DeepL API Key（免费版以 `:fx` 结尾） |
 | **百度千帆** | `https://qianfan.baidubce.com/v2` | `ernie-4.5-turbo-128k` | API Key（千帆 v2）或 API Key + Secret Key（旧版） |
 | **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini` | API Key |
 | **自定义** | 自填 | 自填 | 任意 OpenAI 兼容网关的 Key |
 
 **DeepSeek**：`deepseek-chat` 快、便宜；`deepseek-reasoner` 会多想几秒，扩展已为它去掉 `temperature` 参数（该模型不接受）并只取最终答案。
+
+**DeepL（v1.6.0 新增）**：
+
+- 接口为 `POST {base}/v2/translate`，认证头 `Authorization: DeepL-Auth-Key <key>`，与 OpenAI 格式不同，由后台单独适配，前端无感。
+- **免费版 / Pro 自动分流**：Key 以 `:fx` 结尾 → `https://api-free.deepl.com`；否则 → `https://api.deepl.com`。Base URL 填错也会自动纠正，不用手改。
+- **模型选择**（`model_type`）：
+  - `prefer_quality_optimized`（默认）：优先新一代高质量模型，语言对不支持时自动回退；
+  - `quality_optimized`：强制高质量（延迟更高，部分语言对可能不可用）；
+  - `latency_optimized`：优先低延迟（DeepL 默认行为）；
+  - `classic`：不发送 `model_type` 参数，走旧版默认通道。
+- **语气映射**：DeepL 没有 Prompt，扩展把语气接到 `formality` 上——商务正式 → `prefer_more`，自然日常 → `prefer_less`。该参数仅西语、法语（以及德/意等）支持，英语、阿语自动不发送，避免 400。
+- **语种代码**：英 `EN-US`、西 `ES`、法 `FR`、阿 `AR`；`preserve_formatting` 开启，换行与排版尽量保留。
+- **错误码**：401/403 → Key 或地址不匹配；**456 → 字符额度用尽**；429 → 限流；400 → 参数被拒（多为语气或模型不支持该语言对）。
 
 **百度两种模式自动判别**：
 - Secret Key **留空** → 千帆 v2（Bearer `bce-v3/ALTAK-...`，OpenAI 兼容）。
@@ -169,7 +183,7 @@ WhatsApp Web 的聊天框不是普通 `contenteditable`，而是 React + **Lexic
 
 ```
 manifest.json   MV3 清单
-background.js   多厂商适配层（OpenAI 兼容 / 百度 AK-SK）+ 四语 Prompt + LRU 缓存 + 错误码
+background.js   多厂商适配层（DeepL / OpenAI 兼容 / 百度 AK-SK）+ 四语 Prompt + LRU 缓存 + 错误码
 content.js      IME 状态机、空格/后缀/快捷键/换语键检测、DOM 安全替换、RTL 方向、语言菜单、还原、诊断
 popup.*         服务商、接口配置、触发开关、语言启停、测试连接、重置百度 Token、缓存管理、诊断
 ```
@@ -180,6 +194,7 @@ popup.*         服务商、接口配置、触发开关、语言启停、测试�
 content.js  --sendMessage({type:'TRANSLATE'})-->  background.js
                                                     ├─ 命中缓存 → 直接返回
                                                     ├─ deepseek/openai/custom → {base}/chat/completions
+                                                    ├─ deepl → {api-free|api}.deepl.com/v2/translate
                                                     ├─ baidu 无 SK → qianfan.baidubce.com/v2/chat/completions
                                                     └─ baidu 有 SK → token → aip.baidubce.com/rpc/.../chat/{model}
 content.js  <--{ok, text | error, code}------------  background.js
@@ -222,6 +237,9 @@ ar: { label: '阿拉伯语', code: 'AR', rtl: true  }
 **6. 提示「网络请求失败」/「缺少接口域名的访问授权」**
 检查 Base URL 是否可达；回设置面板重新保存授权；内网证书拦截也会导致失败。
 
+**6.1 DeepL 报鉴权失败 / 456**
+Key 以 `:fx` 结尾的是免费版，必须走 `api-free.deepl.com`；不带 `:fx` 的是 Pro，走 `api.deepl.com`。扩展会按 Key 自动纠正地址，仍失败说明 Key 失效或复制的不是 API Key（DeepL 网页翻译订阅的账号密码不算）。456 = 当月字符额度用尽，控制台可查用量，等下月重置或升级套餐。
+
 **7. 有的网站不支持**
 Google Docs、Figma 这类 canvas 编辑器没有真实输入框，属于能力边界。
 
@@ -240,6 +258,10 @@ Google Docs、Figma 这类 canvas 编辑器没有真实输入框，属于能力�
 ---
 
 ## 十、版本记录
+
+**v1.6.0**
+- 新增 **DeepL** 接口：`/v2/translate` 适配、免费版/Pro 按 Key 自动分流、`model_type` 新一代模型可选（`prefer_quality_optimized` 等）、语气映射 `formality`、456 额度错误单独提示。
+- 服务商选择器扩到五个，自定义网关横排占满一行。
 
 **v1.5.0**
 - 更名 **Boss翻译助手**，整理为可开源发布的仓库（补齐 LICENSE、.gitignore、README）。

@@ -1,4 +1,4 @@
-/* ============================ popup.js (v1.6.0) ============================ */
+/* ============================ popup.js (v1.6.1) ============================ */
 'use strict';
 
 const DEFAULTS = {
@@ -90,6 +90,8 @@ const el = {
   providerHint: $('providerHint'),
   testBtn: $('testBtn'),
   testResult: $('testResult'),
+  usageBtn: $('usageBtn'),
+  usageResult: $('usageResult'),
   resetTokenBtn: $('resetTokenBtn'),
   spaceEnabled: $('spaceEnabled'),
   suffixEnabled: $('suffixEnabled'),
@@ -278,6 +280,9 @@ function renderProvider(provider, keepValues) {
   const needSecret = provider === 'baidu';
   el.secretField.hidden = !needSecret;
   el.resetTokenBtn.hidden = !needSecret;
+  // 字符额度查询是 DeepL 专属（/v2/usage）
+  if (el.usageBtn) el.usageBtn.hidden = provider !== 'deepl';
+  if (el.usageResult && provider !== 'deepl') setResult(el.usageResult, '', '');
   if (!needSecret) {
     el.secretKey.value = '';
     el.secretKey.type = 'password';
@@ -370,6 +375,7 @@ async function init() {
 
   el.saveBtn.addEventListener('click', onSave);
   el.testBtn.addEventListener('click', onTest);
+  if (el.usageBtn) el.usageBtn.addEventListener('click', onUsage);
   el.clearCacheBtn.addEventListener('click', onClearCache);
   el.resetTokenBtn.addEventListener('click', onResetToken);
   el.diagBtn.addEventListener('click', onDiagnose);
@@ -478,6 +484,59 @@ async function onTest() {
   }
 }
 
+/* ------------------------------ DeepL 字符额度 ------------------------------ */
+function formatNum(n) {
+  const v = Number(n);
+  if (!isFinite(v)) return '0';
+  return v.toLocaleString('en-US');
+}
+
+function onUsage() {
+  const key = el.apiKey.value.trim();
+  const base = normalizeBase(el.apiBase.value);
+
+  if (!key) {
+    setResult(el.usageResult, '请先填写 DeepL API Key', 'err');
+    return;
+  }
+
+  el.usageBtn.disabled = true;
+  setResult(el.usageResult, '查询中…', '');
+
+  const done = (text, kind) => {
+    el.usageBtn.disabled = false;
+    setResult(el.usageResult, text, kind);
+  };
+
+  try {
+    chrome.runtime.sendMessage(
+      { type: 'DEEPL_USAGE', apiKey: key, apiBase: base },
+      (res) => {
+        const lastErr = chrome.runtime.lastError;
+        if (lastErr) {
+          done('查询失败：' + lastErr.message, 'err');
+          return;
+        }
+        if (!res) {
+          done('查询失败：后台无响应', 'err');
+          return;
+        }
+        if (!res.ok) {
+          const detail = res.detail ? '（' + String(res.detail).slice(0, 70) + '）' : '';
+          done('✕ ' + (res.error || '查询失败') + detail, 'err');
+          return;
+        }
+        const plan = res.free ? '免费版' : 'Pro';
+        const text = `✓ 本月已用 ${formatNum(res.used)} / ${formatNum(res.limit)} 字符` +
+          `（${res.percent}%），剩余 ${formatNum(res.remaining)}　·　${plan}`;
+        done(text, res.percent >= 90 ? 'err' : 'ok');
+      }
+    );
+  } catch (e) {
+    done('查询失败：' + ((e && e.message) || e), 'err');
+  }
+}
+
 /* ------------------------------ 清缓存 / 重置 Token ------------------------------ */
 function onClearCache() {
   try {
@@ -527,7 +586,7 @@ function adviceFor(d) {
     return '空格触发是关的：要么打开它，要么用 ' + (c.hotkey || 'Alt+T') + ' 触发。';
   }
   if (d.ok && d.el && d.el.editor === 'lexical') {
-    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.6.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
+    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.6.1）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
   }
   if (d.ok && d.el && !d.el.selectionInside) {
     return '光标不在输入框内：先在输入框里点一下，输入中文再按空格。';

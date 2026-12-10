@@ -461,6 +461,14 @@ code {
   margin-bottom: 12px;
 }
 
+/* 五个服务商：最后一项「自定义」横跨两列，避免落单成半行 */
+.provider-grid .prov-btn[data-value="custom"] {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
 .prov-btn {
   appearance: none;
   border: 1px solid var(--line);

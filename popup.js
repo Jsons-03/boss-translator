@@ -1,0 +1,606 @@
+/* ============================ popup.js (v1.5.0) ============================ */
+'use strict';
+
+const DEFAULTS = {
+  provider: 'deepseek',
+  apiBase: 'https://api.deepseek.com/v1',
+  apiKey: '',
+  secretKey: '',
+  model: 'deepseek-chat',
+  defaultLang: 'en',
+  enabledLangs: ['en', 'es', 'fr', 'ar'],
+  tone: 'casual',
+  spaceEnabled: true,
+  suffixEnabled: false,
+  hotkeyEnabled: true,
+  hotkey: 'alt+t',
+  langHotkeyEnabled: true,
+  langHotkey: 'alt+l',
+  cacheEnabled: true
+};
+
+/* 与 content.js / background.js 的语言表保持一致 */
+const LANG_KEYS = ['en', 'es', 'fr', 'ar'];
+const LANG_NAMES = { en: '英语', es: '西班牙语', fr: '法语', ar: '阿拉伯语' };
+
+/* 与 background.js 的 PROVIDERS 保持一致 */
+const PROVIDERS = {
+  deepseek: {
+    label: 'DeepSeek',
+    base: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    keyLabel: 'API Key',
+    keyPlaceholder: 'sk-...（DeepSeek 开放平台创建）',
+    hint: 'DeepSeek 官方接口，OpenAI 兼容。deepseek-chat 更快，deepseek-reasoner 会多思考几秒。'
+  },
+  baidu: {
+    label: '百度千帆 ERNIE',
+    base: 'https://qianfan.baidubce.com/v2',
+    model: 'ernie-4.5-turbo-128k',
+    models: ['ernie-4.5-turbo-128k', 'ernie-4.5-8k-preview', 'ernie-4.0-turbo-8k', 'ernie-speed-128k', 'ernie-4.0-8k'],
+    keyLabel: 'API Key',
+    keyPlaceholder: 'bce-v3/ALTAK-... 或旧版 API Key',
+    hint: '只填 API Key → 走千帆 v2（OpenAI 兼容，推荐）。若使用旧版「API Key + Secret Key」，把 Secret Key 也填上，会自动切到 aip.baidubce.com 通道。'
+  },
+  openai: {
+    label: 'OpenAI',
+    base: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+    keyLabel: 'API Key',
+    keyPlaceholder: 'sk-...',
+    hint: 'OpenAI 官方接口。若网络无法直连，请切换到 DeepSeek 或自定义网关。'
+  },
+  custom: {
+    label: '自定义 OpenAI 兼容',
+    base: '',
+    model: '',
+    models: [],
+    keyLabel: 'API Key',
+    keyPlaceholder: '任意网关的 Key',
+    hint: '任何 OpenAI 兼容服务（OneAPI / 通义 / 自建网关）。Base URL 填到 /v1 这一级即可，扩展会自动补 /chat/completions。'
+  }
+};
+
+const $ = (id) => document.getElementById(id);
+
+const el = {
+  langSeg: $('langSeg'),
+  toneSeg: $('toneSeg'),
+  providerGrid: $('providerGrid'),
+  apiBase: $('apiBase'),
+  apiKey: $('apiKey'),
+  keyLabel: $('keyLabel'),
+  toggleKey: $('toggleKey'),
+  secretField: $('secretField'),
+  secretKey: $('secretKey'),
+  toggleSecret: $('toggleSecret'),
+  model: $('model'),
+  modelList: $('modelList'),
+  providerHint: $('providerHint'),
+  testBtn: $('testBtn'),
+  testResult: $('testResult'),
+  resetTokenBtn: $('resetTokenBtn'),
+  spaceEnabled: $('spaceEnabled'),
+  suffixEnabled: $('suffixEnabled'),
+  hotkeyEnabled: $('hotkeyEnabled'),
+  hotkey: $('hotkey'),
+  langHotkeyEnabled: $('langHotkeyEnabled'),
+  langHotkey: $('langHotkey'),
+  langChips: $('langChips'),
+  cacheEnabled: $('cacheEnabled'),
+  clearCacheBtn: $('clearCacheBtn'),
+  cacheResult: $('cacheResult'),
+  diagBtn: $('diagBtn'),
+  diagResult: $('diagResult'),
+  saveBtn: $('saveBtn'),
+  saveStatus: $('saveStatus')
+};
+
+let state = { defaultLang: 'en', tone: 'casual', provider: 'deepseek' };
+let statusTimer = null;
+
+/* ------------------------------ 语言多选 ------------------------------ */
+function readEnabledLangs() {
+  const out = [];
+  if (!el.langChips) return out;
+  el.langChips.querySelectorAll('input[type="checkbox"]').forEach((box) => {
+    if (box.checked && LANG_KEYS.indexOf(box.value) >= 0) out.push(box.value);
+  });
+  return LANG_KEYS.filter((c) => out.indexOf(c) >= 0);   // 固定顺序，循环才可预期
+}
+
+function writeEnabledLangs(list) {
+  const set = LANG_KEYS.filter((c) => (Array.isArray(list) ? list : []).indexOf(c) >= 0);
+  if (!el.langChips) return;
+  el.langChips.querySelectorAll('input[type="checkbox"]').forEach((box) => {
+    box.checked = set.indexOf(box.value) >= 0;
+  });
+}
+
+function toggleChip(input) {
+  const boxes = Array.from(el.langChips.querySelectorAll('input[type="checkbox"]'));
+  if (boxes.filter((b) => b.checked).length === 0) {
+    input.checked = true;   // 不允许全清空
+    showStatus('至少保留一种语言', true);
+  }
+}
+
+/* ------------------------------ 工具 ------------------------------ */
+function setSeg(container, value) {
+  container.querySelectorAll('.seg-btn').forEach((btn) => {
+    const on = btn.dataset.value === value;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+function bindSeg(container, key) {
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    state[key] = btn.dataset.value;
+    setSeg(container, state[key]);
+  });
+}
+
+function showStatus(text, isError) {
+  el.saveStatus.textContent = text;
+  el.saveStatus.classList.add('show');
+  el.saveStatus.classList.toggle('err', !!isError);
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => el.saveStatus.classList.remove('show'), 2800);
+}
+
+function setResult(node, text, kind) {
+  node.textContent = text || '';
+  node.classList.remove('ok', 'err');
+  if (kind) node.classList.add(kind);
+}
+
+function normalizeBase(url) {
+  return String(url || '').trim().replace(/\/+$/, '');
+}
+
+function originPattern(base) {
+  try {
+    const raw = String(base || '').trim();
+    if (!raw) return '';
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw);
+    if (!/^https?:$/.test(u.protocol)) return '';
+    return `${u.protocol}//${u.host}/*`;
+  } catch (e) {
+    return '';
+  }
+}
+
+/** 当前配置真正需要访问的域名（百度旧版还要额外授权 aip.baidubce.com） */
+function neededOrigins(s) {
+  const list = [];
+  const base = originPattern(s.apiBase);
+  if (base) list.push(base);
+  if (s.provider === 'baidu' && s.secretKey) list.push('https://aip.baidubce.com/*');
+  return Array.from(new Set(list));
+}
+
+/** 必须在用户点击手势内首个 await 调用，否则 Chrome 会拒绝弹窗 */
+function requestPermissions(origins) {
+  if (!origins || !origins.length) return Promise.resolve(false);
+  try {
+    return new Promise((resolve) => {
+      chrome.permissions.request({ origins }, (granted) => {
+        void chrome.runtime.lastError;
+        resolve(!!granted);
+      });
+    });
+  } catch (e) {
+    return Promise.resolve(false);
+  }
+}
+
+function collect() {
+  const enabled = readEnabledLangs();
+  const defaultLang = LANG_KEYS.indexOf(state.defaultLang) >= 0 ? state.defaultLang : 'en';
+  // 默认语言必须出现在启用列表里，否则空格触发会翻成菜单里没有的语言
+  if (enabled.indexOf(defaultLang) < 0) enabled.push(defaultLang);
+  enabled.sort((a, b) => LANG_KEYS.indexOf(a) - LANG_KEYS.indexOf(b));
+
+  return {
+    provider: state.provider,
+    apiBase: normalizeBase(el.apiBase.value),
+    apiKey: el.apiKey.value.trim(),
+    secretKey: el.secretKey.value.trim(),
+    model: el.model.value.trim(),
+    defaultLang,
+    enabledLangs: enabled,
+    tone: state.tone,
+    spaceEnabled: !!el.spaceEnabled.checked,
+    suffixEnabled: !!el.suffixEnabled.checked,
+    hotkeyEnabled: !!el.hotkeyEnabled.checked,
+    hotkey: el.hotkey.value,
+    langHotkeyEnabled: !!el.langHotkeyEnabled.checked,
+    langHotkey: el.langHotkey.value,
+    cacheEnabled: !!el.cacheEnabled.checked
+  };
+}
+
+function validate(s) {
+  if (!s.apiBase) return '请填写 Base URL';
+  if (!/^https?:\/\//i.test(s.apiBase)) return 'Base URL 需以 http(s):// 开头';
+  try {
+    const u = new URL(s.apiBase);
+    if (u.protocol === 'http:' && /(^|\.)openai\.com$/i.test(u.hostname)) {
+      return 'OpenAI 官方接口必须是 https';
+    }
+  } catch (e) {
+    return 'Base URL 格式不正确';
+  }
+  if (!s.model) return '请填写 Model Name';
+  if (s.provider === 'baidu' && s.secretKey && !s.apiKey) return '百度旧版模式需要同时填写 API Key';
+  if (!s.spaceEnabled && !s.suffixEnabled && !s.hotkeyEnabled) return '至少保留一种触发方式';
+  if (!s.enabledLangs || !s.enabledLangs.length) return '至少启用一种语言';
+  return '';
+}
+
+/* ------------------------------ 服务商切换 ------------------------------ */
+function renderProvider(provider, keepValues) {
+  state.provider = provider;
+  const p = PROVIDERS[provider] || PROVIDERS.custom;
+
+  el.providerGrid.querySelectorAll('.prov-btn').forEach((btn) => {
+    const on = btn.dataset.value === provider;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+
+  if (!keepValues) {
+    if (p.base) el.apiBase.value = p.base;
+    if (p.model) el.model.value = p.model;
+  }
+  el.apiBase.placeholder = p.base || 'https://your-gateway.com/v1';
+  el.model.placeholder = p.model || 'model-name';
+
+  el.keyLabel.textContent = p.keyLabel;
+  el.apiKey.placeholder = p.keyPlaceholder;
+  el.providerHint.textContent = p.hint;
+
+  // 只有百度需要 Secret Key；其余厂商隐藏并清空，避免误走旧通道
+  const needSecret = provider === 'baidu';
+  el.secretField.hidden = !needSecret;
+  el.resetTokenBtn.hidden = !needSecret;
+  if (!needSecret) {
+    el.secretKey.value = '';
+    el.secretKey.type = 'password';
+    el.toggleSecret.textContent = '显示';
+  }
+
+  // 模型候选
+  el.modelList.innerHTML = '';
+  (p.models || []).forEach((m) => {
+    const opt = document.createElement('option');
+    opt.value = m;
+    el.modelList.appendChild(opt);
+  });
+}
+
+/* ------------------------------ 初始化 ------------------------------ */
+function apply(s) {
+  state.defaultLang = LANG_KEYS.indexOf(s.defaultLang) >= 0 ? s.defaultLang : 'en';
+  state.tone = s.tone === 'business' ? 'business' : 'casual';
+  setSeg(el.langSeg, state.defaultLang);
+  setSeg(el.toneSeg, state.tone);
+  writeEnabledLangs(s.enabledLangs);
+
+  const provider = PROVIDERS[s.provider] ? s.provider : 'deepseek';
+  renderProvider(provider, true);
+
+  el.apiBase.value = s.apiBase || PROVIDERS[provider].base || '';
+  el.apiKey.value = s.apiKey || '';
+  el.secretKey.value = s.secretKey || '';
+  el.model.value = s.model || PROVIDERS[provider].model || '';
+
+  el.spaceEnabled.checked = s.spaceEnabled !== false;
+  el.suffixEnabled.checked = s.suffixEnabled === true;   // 默认关闭
+  el.hotkeyEnabled.checked = s.hotkeyEnabled !== false;
+  el.hotkey.value = s.hotkey || DEFAULTS.hotkey;
+  if (!Array.from(el.hotkey.options).some((o) => o.value === el.hotkey.value)) {
+    const opt = document.createElement('option');
+    opt.value = s.hotkey;
+    opt.textContent = s.hotkey.replace(/\+/g, ' + ').toUpperCase();
+    el.hotkey.appendChild(opt);
+    el.hotkey.value = s.hotkey;
+  }
+  el.langHotkeyEnabled.checked = s.langHotkeyEnabled !== false;
+  el.langHotkey.value = s.langHotkey || DEFAULTS.langHotkey;
+  if (!Array.from(el.langHotkey.options).some((o) => o.value === el.langHotkey.value)) {
+    const opt = document.createElement('option');
+    opt.value = s.langHotkey;
+    opt.textContent = s.langHotkey.replace(/\+/g, ' + ').toUpperCase();
+    el.langHotkey.appendChild(opt);
+    el.langHotkey.value = s.langHotkey;
+  }
+  el.cacheEnabled.checked = s.cacheEnabled !== false;
+}
+
+async function init() {
+  bindSeg(el.langSeg, 'defaultLang');
+  bindSeg(el.toneSeg, 'tone');
+
+  if (el.langChips) {
+    el.langChips.addEventListener('change', (e) => {
+      const box = e.target.closest('input[type="checkbox"]');
+      if (!box) return;
+      // 取消勾选最后一项时自动勾回去
+      if (!box.checked) {
+        const boxes = Array.from(el.langChips.querySelectorAll('input[type="checkbox"]'));
+        if (!boxes.some((b) => b.checked)) toggleChip(box);
+      }
+    });
+  }
+
+  el.providerGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('.prov-btn');
+    if (!btn) return;
+    if (btn.dataset.value === state.provider) return;
+    renderProvider(btn.dataset.value, false);
+    setResult(el.testResult, '', '');
+  });
+
+  el.toggleKey.addEventListener('click', () => {
+    const isPwd = el.apiKey.type === 'password';
+    el.apiKey.type = isPwd ? 'text' : 'password';
+    el.toggleKey.textContent = isPwd ? '隐藏' : '显示';
+  });
+
+  el.toggleSecret.addEventListener('click', () => {
+    const isPwd = el.secretKey.type === 'password';
+    el.secretKey.type = isPwd ? 'text' : 'password';
+    el.toggleSecret.textContent = isPwd ? '隐藏' : '显示';
+  });
+
+  el.saveBtn.addEventListener('click', onSave);
+  el.testBtn.addEventListener('click', onTest);
+  el.clearCacheBtn.addEventListener('click', onClearCache);
+  el.resetTokenBtn.addEventListener('click', onResetToken);
+  el.diagBtn.addEventListener('click', onDiagnose);
+
+  let stored = {};
+  try {
+    stored = await chrome.storage.sync.get(DEFAULTS);
+  } catch (e) {
+    stored = {};
+  }
+  apply(Object.assign({}, DEFAULTS, stored || {}));
+}
+
+/* ------------------------------ 保存 ------------------------------ */
+async function onSave() {
+  const s = collect();
+  const err = validate(s);
+  if (err) {
+    showStatus(err, true);
+    return;
+  }
+
+  // 首个 await 必须是权限申请，保留用户手势
+  const granted = await requestPermissions(neededOrigins(s));
+
+  try {
+    await chrome.storage.sync.set(s);
+  } catch (e) {
+    showStatus('保存失败：' + ((e && e.message) || e), true);
+    return;
+  }
+
+  if (granted) showStatus('已保存', false);
+  else showStatus('已保存，但接口域名未授权，翻译可能失败', true);
+}
+
+/* ------------------------------ 测试 ------------------------------ */
+function sendTest(s) {
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      resolve({ ok: false, error: '请求超时（50s）' });
+    }, 50000);
+
+    try {
+      chrome.runtime.sendMessage(
+        { type: 'TEST_TRANSLATE', text: '今天天气不错', target: s.defaultLang, tone: s.tone, noCache: true },
+        (res) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          const lastErr = chrome.runtime.lastError;
+          if (lastErr) resolve({ ok: false, error: '后台无响应：' + lastErr.message });
+          else resolve(res || { ok: false, error: '后台无响应' });
+        }
+      );
+    } catch (e) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ok: false, error: '无法连接后台：' + ((e && e.message) || e) });
+    }
+  });
+}
+
+async function onTest() {
+  const s = collect();
+  const err = validate(s);
+  if (err) {
+    setResult(el.testResult, err, 'err');
+    return;
+  }
+
+  const granted = await requestPermissions(neededOrigins(s));
+
+  try {
+    await chrome.storage.sync.set(s);
+  } catch (e) { /* 继续尝试 */ }
+
+  if (s.provider === 'baidu' && s.secretKey) {
+    // Key 可能变了，先清掉旧的 access_token，避免拿旧 token 报 110
+    try {
+      chrome.runtime.sendMessage({ type: 'RESET_BAIDU_TOKEN' }, () => void chrome.runtime.lastError);
+    } catch (e) { /* 忽略 */ }
+  }
+
+  el.testBtn.disabled = true;
+  setResult(el.testResult, '测试中…', '');
+
+  const result = await sendTest(s);
+  el.testBtn.disabled = false;
+
+  const tag = `${PROVIDERS[s.provider] ? PROVIDERS[s.provider].label : s.provider} / ${s.model}`;
+
+  if (result && result.ok) {
+    const note = granted ? '' : '（域名未授权，正式翻译可能失败）';
+    setResult(el.testResult, `✓ ${result.text}　—　${tag}${note}`, 'ok');
+  } else {
+    const msg = (result && (result.error || result.detail)) || '测试失败';
+    const detail = result && result.detail && result.detail !== result.error
+      ? '　（' + String(result.detail).slice(0, 90) + '）'
+      : '';
+    setResult(el.testResult, `✕ ${msg}${detail}`, 'err');
+  }
+}
+
+/* ------------------------------ 清缓存 / 重置 Token ------------------------------ */
+function onClearCache() {
+  try {
+    chrome.runtime.sendMessage({ type: 'CLEAR_CACHE' }, (res) => {
+      const lastErr = chrome.runtime.lastError;
+      if (lastErr) {
+        setResult(el.cacheResult, '清空失败', 'err');
+        return;
+      }
+      const ok = res && res.ok;
+      setResult(el.cacheResult, ok ? '已清空' : '清空失败', ok ? 'ok' : 'err');
+      setTimeout(() => setResult(el.cacheResult, '', ''), 2200);
+    });
+  } catch (e) {
+    setResult(el.cacheResult, '清空失败', 'err');
+  }
+}
+
+function onResetToken() {
+  try {
+    chrome.runtime.sendMessage({ type: 'RESET_BAIDU_TOKEN' }, (res) => {
+      const lastErr = chrome.runtime.lastError;
+      const ok = !lastErr && res && res.ok;
+      setResult(el.testResult, ok ? '已重置百度 access_token，下次翻译会重新申请' : '重置失败', ok ? 'ok' : 'err');
+      setTimeout(() => setResult(el.testResult, '', ''), 2600);
+    });
+  } catch (e) {
+    setResult(el.testResult, '重置失败', 'err');
+  }
+}
+
+/* ------------------------------ 诊断当前输入框 ------------------------------ */
+const EDITOR_CN = {
+  lexical: 'Lexical（WhatsApp Web / 新版 React 编辑器）',
+  prosemirror: 'ProseMirror',
+  slate: 'Slate',
+  quill: 'Quill',
+  plain: '普通富文本框'
+};
+
+function adviceFor(d) {
+  const c = d.cfg || {};
+  if (!c.spaceEnabled && !c.hotkeyEnabled && !c.suffixEnabled) {
+    return '三种触发方式都关着，先在「触发方式」里打开一种。';
+  }
+  if (!c.spaceEnabled) {
+    return '空格触发是关的：要么打开它，要么用 ' + (c.hotkey || 'Alt+T') + ' 触发。';
+  }
+  if (d.ok && d.el && d.el.editor === 'lexical') {
+    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.5.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
+  }
+  if (d.ok && d.el && !d.el.selectionInside) {
+    return '光标不在输入框内：先在输入框里点一下，输入中文再按空格。';
+  }
+  return '若仍无变化，刷新页面后重试；还不行就把这段诊断发我。';
+}
+
+function formatDiag(d) {
+  const lines = [];
+  if (!d.ok) {
+    lines.push(d.reason || '没有找到可编辑元素');
+  } else {
+    const e = d.el;
+    lines.push(
+      '输入框：<' + e.tag + '>' +
+      (e.role ? ' role=' + e.role : '') +
+      (e.contentEditable !== null ? ' contenteditable=' + e.contentEditable : '')
+    );
+    lines.push(
+      '编辑器：' + (EDITOR_CN[e.editor] || e.editor) +
+      '｜文本 ' + e.textLength + ' 字' +
+      '｜焦点' + (e.focused ? '在内' : '不在') +
+      '｜选区' + (e.selectionInside ? '在内' : '不在')
+    );
+    if (e.busy) lines.push('状态：正在翻译中');
+    if (e.hasRecord) lines.push('状态：该框已有译文记录（可还原/换语言）');
+  }
+  const c = d.cfg || {};
+  const langNames = (arr) => (Array.isArray(arr) ? arr : []).map((x) => LANG_NAMES[x] || x).join('/');
+  lines.push(
+    '目标语言：默认 ' + (LANG_NAMES[c.defaultLang] || c.defaultLang) +
+    (c.sessionLang ? '，本页临时 ' + (LANG_NAMES[c.sessionLang] || c.sessionLang) : '') +
+    '｜已启用 ' + (langNames(c.enabledLangs) || '—')
+  );
+  lines.push(
+    '触发：空格 ' + (c.spaceEnabled ? '开' : '关') +
+    ' / 后缀 ' + (c.suffixEnabled ? '开' : '关') +
+    ' / 翻译键 ' + (c.hotkeyEnabled ? '开(' + (c.hotkey || '') + ')' : '关') +
+    ' / 换语键 ' + (c.langHotkeyEnabled ? '开(' + (c.langHotkey || '') + ')' : '关')
+  );
+  lines.push('建议：' + adviceFor(d));
+  return lines.join('\n');
+}
+
+async function onDiagnose() {
+  el.diagBtn.disabled = true;
+  setResult(el.diagResult, '诊断中…', '');
+
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = tabs && tabs[0];
+    if (!tab || typeof tab.id !== 'number') {
+      setResult(el.diagResult, '取不到当前标签页，请重试', 'err');
+      return;
+    }
+
+    let frames = null;
+    try {
+      frames = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: false },
+        func: () => (typeof window.__ZH_QT_DIAG__ === 'function' ? window.__ZH_QT_DIAG__() : null)
+      });
+    } catch (e) {
+      setResult(el.diagResult,
+        '无法在当前页面执行脚本：' + ((e && e.message) || e) +
+        '\n（chrome:// 、扩展商店、PDF 阅读器这类页面禁止注入，请在普通网页上试）', 'err');
+      return;
+    }
+
+    const data = frames && frames[0] ? frames[0].result : null;
+    if (!data) {
+      setResult(el.diagResult,
+        '当前页面没有检测到扩展脚本。\n可能是：① 刚安装/更新后未刷新页面 ② 页面在 iframe 里（聊天框在子框架内）\n先刷新页面再诊断一次。', 'err');
+      return;
+    }
+
+    setResult(el.diagResult, formatDiag(data), data.ok ? '' : 'err');
+  } catch (e) {
+    setResult(el.diagResult, '诊断失败：' + ((e && e.message) || e), 'err');
+  } finally {
+    el.diagBtn.disabled = false;
+  }
+}
+
+document.addEventListener('DOMContentLoaded', init);

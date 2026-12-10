@@ -4,11 +4,15 @@
  *
  * 支持的接口类型：
  *   1) deepseek  — DeepSeek 官方，OpenAI 兼容（https://api.deepseek.com/v1）
- *   2) baidu     — 百度千帆 ERNIE
+ *   2) deepl     — DeepL 翻译接口（/v2/translate）
+ *        a. 免费版 Key 以 :fx 结尾 → api-free.deepl.com，Key 不以 :fx 结尾 → api.deepl.com
+ *        b. 支持 model_type（prefer_quality_optimized / quality_optimized / latency_optimized）
+ *        c. 语气映射到 formality（仅 ES / FR 目标语言支持）
+ *   3) baidu     — 百度千帆 ERNIE
  *        a. 新方式：千帆 v2 OpenAI 兼容（https://qianfan.baidubce.com/v2），只填 API Key
  *        b. 旧方式：AK/SK 换 access_token（aip.baidubce.com），需填写 Secret Key
- *   3) openai    — OpenAI 官方
- *   4) custom    — 任何 OpenAI 兼容网关（OneAPI / 自建 / 通义等）
+ *   4) openai    — OpenAI 官方
+ *   5) custom    — 任何 OpenAI 兼容网关（OneAPI / 自建 / 通义等）
  *
  * Content Script 绝不直接发跨域请求，一律通过 chrome.runtime.sendMessage 走这里。
  * ========================================================================= */
@@ -41,6 +45,12 @@ const PROVIDERS = {
     base: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
     models: ['deepseek-chat', 'deepseek-reasoner']
+  },
+  deepl: {
+    label: 'DeepL',
+    base: 'https://api-free.deepl.com',
+    model: 'prefer_quality_optimized',
+    models: ['prefer_quality_optimized', 'quality_optimized', 'latency_optimized', 'classic']
   },
   baidu: {
     label: '百度千帆 ERNIE',
@@ -85,6 +95,8 @@ const ERR_MSG = {
   NO_BASE: '尚未配置 Base URL，请点击扩展图标 → 填写接口配置',
   NO_MODEL: '尚未配置 Model Name，请点击扩展图标 → 填写接口配置',
   AUTH: 'API Key 无效或没有该模型的权限（401/403）',
+  DEEPL_AUTH: 'DeepL 鉴权失败：免费版 Key 以「:fx」结尾并走 api-free.deepl.com，Pro Key 走 api.deepl.com，请检查 Key 与 Base URL',
+  DEEPL_QUOTA: 'DeepL 字符额度已用尽（456），请等下月重置或升级套餐',
   BAIDU_AUTH: '百度鉴权失败：请检查 API Key / Secret Key 是否正确、是否已开通该模型',
   BAIDU_QUOTA: '百度接口额度不足或已到期（错误码 17/18）',
   NOT_FOUND: '接口路径或模型不存在（404），请检查 Base URL 与 Model',
@@ -109,6 +121,7 @@ function inferProvider(base, model) {
   const b = String(base || '').toLowerCase();
   const m = String(model || '').toLowerCase();
   if (/deepseek/.test(b) || /^deepseek/.test(m)) return 'deepseek';
+  if (/deepl\.com/.test(b)) return 'deepl';
   if (/qianfan|baidubce|wenxin/.test(b) || /^ernie/.test(m)) return 'baidu';
   if (/openai\.com/.test(b) || /^gpt-/.test(m)) return 'openai';
   return 'custom';
@@ -135,7 +148,7 @@ async function getSettings() {
   if (!stored.provider) {
     s.provider = inferProvider(s.apiBase, s.model);
   }
-  if (s.provider === 'deepseek' || s.provider === 'baidu' || s.provider === 'openai') {
+  if (s.provider === 'deepseek' || s.provider === 'deepl' || s.provider === 'baidu' || s.provider === 'openai') {
     // 预设厂商但地址被清空时，补回默认地址
     if (!s.apiBase) s.apiBase = PROVIDERS[s.provider].base;
     if (!s.model) s.model = PROVIDERS[s.provider].model;
@@ -561,8 +574,100 @@ async function callBaiduLegacy(settings, text, target, tone, retried) {
   return out;
 }
 
+/* ------------------------------ DeepL ------------------------------ */
+const DEEPL_FREE_BASE = 'https://api-free.deepl.com';
+const DEEPL_PRO_BASE = 'https://api.deepl.com';
+const DEEPL_TARGET = { en: 'EN-US', es: 'ES', fr: 'FR', ar: 'AR' };
+/* DeepL 只认这三个 model_type；classic = 不发该参数（等价旧版默认模型） */
+const DEEPL_MODELS = ['prefer_quality_optimized', 'quality_optimized', 'latency_optimized'];
+/* formality 仅这些目标语言可用，其余语言传了会直接 400 */
+const DEEPL_FORMALITY_LANGS = ['es', 'fr'];
+
+/** 免费版 Key 以 :fx 结尾，必须走 api-free；Pro Key 走 api。用户填错地址也能自动纠正。 */
+function deeplBase(settings) {
+  const isFree = /:fx\s*$/i.test(String(settings.apiKey || ''));
+  let base = String(settings.apiBase || '').trim().replace(/\/+$/, '');
+  if (!/deepl\.com/i.test(base)) base = isFree ? DEEPL_FREE_BASE : DEEPL_PRO_BASE;
+  if (isFree) return base.replace(/^https?:\/\/api\.deepl\.com/i, DEEPL_FREE_BASE);
+  return base.replace(/^https?:\/\/api-free\.deepl\.com/i, DEEPL_PRO_BASE);
+}
+
+function deeplEndpoint(settings) {
+  const base = deeplBase(settings)
+    .replace(/\/v2\/translate\/?$/i, '')
+    .replace(/\/v2\/?$/i, '');
+  return base + '/v2/translate';
+}
+
+async function callDeepl(settings, text, target, tone) {
+  if (!settings.apiKey) fail('NO_API_KEY');
+  const lang = normalizeLang(target);
+  const endpoint = deeplEndpoint(settings);
+
+  const body = {
+    text: [text],
+    target_lang: DEEPL_TARGET[lang] || 'EN-US',
+    preserve_formatting: true
+  };
+
+  const model = String(settings.model || '').trim();
+  if (model && model !== 'classic') {
+    body.model_type = DEEPL_MODELS.indexOf(model) >= 0 ? model : 'prefer_quality_optimized';
+  }
+
+  // 语气 → formality；用 prefer_* 让不支持的语言自动回退，不会报错
+  if (DEEPL_FORMALITY_LANGS.indexOf(lang) >= 0) {
+    body.formality = tone === 'business' ? 'prefer_more' : 'prefer_less';
+  }
+
+  const resp = await fetchWithTimeout(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'DeepL-Auth-Key ' + settings.apiKey
+    },
+    body: JSON.stringify(body)
+  });
+
+  const raw = await readText(resp);
+
+  if (!resp.ok) {
+    let detail = raw.slice(0, 300);
+    try {
+      const j = JSON.parse(raw);
+      if (j && j.message) detail = String(j.message);
+    } catch (e) { /* 保留原文 */ }
+
+    if (resp.status === 401 || resp.status === 403) fail('DEEPL_AUTH', detail);
+    if (resp.status === 456) fail('DEEPL_QUOTA', detail);
+    if (resp.status === 429) fail('RATE', detail);
+    if (resp.status >= 500) fail('SERVER', detail);
+    if (resp.status === 400) {
+      throw new TranslateError('HTTP', 'DeepL 拒绝了请求（400）：' + detail.slice(0, 80), detail);
+    }
+    throw new TranslateError('HTTP', `接口返回异常状态（${resp.status}）`, detail);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    fail('BAD_JSON', raw.slice(0, 200));
+  }
+
+  const first = data && Array.isArray(data.translations) ? data.translations[0] : null;
+  if (!first) fail('BAD_RESP', JSON.stringify(data).slice(0, 200));
+
+  const out = stripWrappingQuotes(typeof first.text === 'string' ? first.text : '');
+  if (!out) fail('EMPTY');
+  return out;
+}
+
 /* ------------------------------ 统一入口 ------------------------------ */
 async function callTranslateAPI(settings, text, target, tone) {
+  if (settings.provider === 'deepl') {
+    return callDeepl(settings, text, target, tone);
+  }
   // 百度：填了 Secret Key 就走旧版 AK/SK 通道，否则走千帆 v2（OpenAI 兼容）
   if (settings.provider === 'baidu' && settings.secretKey) {
     return callBaiduLegacy(settings, text, target, tone, false);

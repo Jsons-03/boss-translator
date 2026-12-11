@@ -1276,7 +1276,7 @@
   function buildDiagnostics() {
     const info = {
       ok: false,
-      version: '1.7.0',
+      version: '1.8.0',
       url: location.href,
       lic: {
         tier: licTier,

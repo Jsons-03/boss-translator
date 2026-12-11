@@ -959,5 +959,209 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  /* ---------------- 自动更新 ----------------
+     UPDATE_CHECK  → 查一次（force=true 时忽略缓存）
+     UPDATE_SNOOZE → 用户点「本版不再提醒」，记下版本号并清角标 */
+  if (msg.type === 'UPDATE_CHECK') {
+    checkForUpdate(!!msg.force)
+      .then(sendResponse)
+      .catch((e) => sendResponse({ ok: false, hasUpdate: false, show: false, error: '检查更新失败：' + ((e && e.message) || e) }));
+    return true;
+  }
+
+  if (msg.type === 'UPDATE_SNOOZE') {
+    snoozeUpdate(msg.version)
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
   return;
 });
+
+/* ======================= 自动更新检测（v1.9.0） =======================
+   扩展是自己解压加载的（unpacked），Chrome 不会替它升级，也不能自己改文件。
+   所以这里只做「发现新版本 → 角标 + 弹窗横幅提示 → 引导去 Release 下载」。
+   清单放在仓库根目录 update.json，raw 地址可直连，不需要任何服务器。
+   ------------------------------------------------------------------- */
+const UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/Jsons-03/boss-translator/main/update.json';
+const UPDATE_FALLBACK_PAGE = 'https://github.com/Jsons-03/boss-translator/releases/latest';
+const UPDATE_STATE_KEY = 'updateStateV1';
+const UPDATE_SNOOZE_KEY = 'updateSnoozeV1';
+const UPDATE_ALARM = 'bossUpdateCheck';
+const UPDATE_INTERVAL_MIN = 360;      // 每 6 小时
+const UPDATE_FIRST_DELAY_MIN = 0.5;   // 装好后 30 秒先查一次
+const UPDATE_REUSE_MS = 30 * 60 * 1000; // 非强制查询，30 分钟内复用上次结果
+
+/** "1.9.0" / "1.9.0-beta.1" → [1,9,0]，解析失败返回 null */
+function parseVersion(v) {
+  const m = String(v || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+/** 比较语义化版本：a>b 返回 1，a<b 返回 -1，相等 0 */
+function compareVersion(a, b) {
+  const x = parseVersion(a);
+  const y = parseVersion(b);
+  if (!x || !y) return 0;
+  for (let i = 0; i < 3; i++) {
+    if (x[i] > y[i]) return 1;
+    if (x[i] < y[i]) return -1;
+  }
+  return 0;
+}
+
+async function readUpdateState() {
+  try {
+    const data = await chrome.storage.local.get(UPDATE_STATE_KEY);
+    return (data && data[UPDATE_STATE_KEY]) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+async function writeUpdateState(patch) {
+  try {
+    const prev = await readUpdateState();
+    await chrome.storage.local.set({ [UPDATE_STATE_KEY]: Object.assign({}, prev, patch) });
+  } catch (e) {
+    /* 存储失败不影响检测本身 */
+  }
+}
+
+async function readSnooze() {
+  try {
+    const data = await chrome.storage.local.get(UPDATE_SNOOZE_KEY);
+    return (data && data[UPDATE_SNOOZE_KEY]) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+async function setUpdateBadge(on) {
+  try {
+    if (!chrome.action || !chrome.action.setBadgeText) return;
+    await chrome.action.setBadgeText({ text: on ? 'NEW' : '' });
+    if (on && chrome.action.setBadgeBackgroundColor) {
+      await chrome.action.setBadgeBackgroundColor({ color: '#f59e0b' });
+    }
+  } catch (e) {
+    /* 角标不可用就算了，横幅仍然有效 */
+  }
+}
+
+async function scheduleUpdateAlarm() {
+  try {
+    if (!chrome.alarms) return;
+    const existing = await chrome.alarms.get(UPDATE_ALARM);
+    if (existing) return;
+    await chrome.alarms.create(UPDATE_ALARM, {
+      delayInMinutes: UPDATE_FIRST_DELAY_MIN,
+      periodInMinutes: UPDATE_INTERVAL_MIN
+    });
+  } catch (e) {
+    /* 闹钟创建失败时，用户打开弹窗仍会触发一次检测 */
+  }
+}
+
+/**
+ * 查版本。force=true 时忽略 30 分钟缓存与 ETag，直接重新拉取。
+ * 任何网络问题都返回 ok:false，绝不抛给调用方，也不阻塞翻译。
+ */
+async function checkForUpdate(force) {
+  const current = chrome.runtime.getManifest().version;
+  const state = await readUpdateState();
+  const now = Date.now();
+
+  const build = async (remote, extra) => {
+    const snooze = await readSnooze();
+    const latest = (remote && remote.version) || '';
+    const hasUpdate = !!latest && compareVersion(latest, current) > 0;
+    const required = !!(remote && remote.minVersion && compareVersion(current, remote.minVersion) < 0);
+    const snoozed = !!(hasUpdate && snooze && snooze.version === latest);
+    await setUpdateBadge(hasUpdate && !snoozed);
+    return Object.assign({
+      ok: true,
+      current,
+      latest,
+      hasUpdate,
+      required,
+      snoozed,
+      show: hasUpdate && !snoozed,
+      date: (remote && remote.date) || '',
+      notes: (remote && remote.notes) || '',
+      sha256: (remote && remote.sha256) || '',
+      minVersion: (remote && remote.minVersion) || '',
+      downloadUrl: (remote && remote.downloadUrl) || UPDATE_FALLBACK_PAGE,
+      pageUrl: (remote && remote.pageUrl) || UPDATE_FALLBACK_PAGE
+    }, extra || {});
+  };
+
+  // 非强制 + 刚查过 → 直接复用上次结论（弹窗每次打开都查也能省流量）
+  if (!force && state.remote && state.checkedAt && now - state.checkedAt < UPDATE_REUSE_MS) {
+    return build(state.remote, { cached: true, checkedAt: state.checkedAt });
+  }
+
+  let remote = null;
+  let etag = state.etag || '';
+  try {
+    const headers = { 'Cache-Control': 'no-cache' };
+    if (!force && etag) headers['If-None-Match'] = etag;
+    const resp = await fetchWithTimeout(UPDATE_MANIFEST_URL, { cache: 'no-store', headers }, 12000);
+    if (resp.status === 304 && state.remote) {
+      remote = state.remote;
+    } else if (resp.ok) {
+      remote = await resp.json();
+      etag = resp.headers.get('etag') || etag;
+    } else {
+      throw new Error('清单返回 HTTP ' + resp.status);
+    }
+  } catch (e) {
+    // 网络失败：沿用上次成功读到的清单，保证离线时也能提示
+    if (state.remote) return build(state.remote, { cached: true, stale: true, warn: (e && e.message) || '网络异常' });
+    return {
+      ok: false,
+      current,
+      hasUpdate: false,
+      show: false,
+      error: (e && e.message) || '检查更新失败'
+    };
+  }
+
+  const checkedAt = Date.now();
+  await writeUpdateState({ remote, etag, checkedAt });
+  return build(remote, { checkedAt });
+}
+
+async function snoozeUpdate(version) {
+  const v = String(version || '').trim();
+  if (!v) return { ok: false };
+  try {
+    await chrome.storage.local.set({ [UPDATE_SNOOZE_KEY]: { version: v, at: Date.now() } });
+  } catch (e) {
+    return { ok: false };
+  }
+  await setUpdateBadge(false);
+  return { ok: true };
+}
+
+try {
+  if (chrome.alarms && chrome.alarms.onAlarm) {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (!alarm || alarm.name !== UPDATE_ALARM) return;
+      checkForUpdate(false).catch(() => {});
+    });
+  }
+} catch (e) { /* 测试环境没有 alarms */ }
+
+try {
+  if (chrome.runtime.onStartup) {
+    chrome.runtime.onStartup.addListener(() => {
+      scheduleUpdateAlarm();
+      checkForUpdate(false).catch(() => {});
+    });
+  }
+} catch (e) { /* 忽略 */ }
+
+scheduleUpdateAlarm().catch(() => {});

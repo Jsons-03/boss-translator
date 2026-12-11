@@ -532,6 +532,82 @@ p.result.diag {
 
 p.result.diag:empty { display: none; }
 
+/* ------------------------------ 授权卡 ------------------------------ */
+.lic-badge {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f1f3f5;
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.lic-badge.pro {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  border-color: #bbf0d8;
+}
+
+.lic-badge.warn {
+  background: #fef2f2;
+  color: var(--danger);
+  border-color: #fecaca;
+}
+
+.lic-line {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.lic-line b { color: var(--text); }
+
+.lic-dev {
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.lic-dev code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: #f1f3f5;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  user-select: all;
+}
+
+.btn.primary.small { height: 28px; font-size: 12px; padding: 0 14px; }
+
+/* Pro 语言被锁时的视觉标记 */
+.seg-btn.locked,
+.chip.locked {
+  position: relative;
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.seg-btn.locked::after,
+.chip.locked::after {
+  content: 'PRO';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 3px;
+  background: #f59e0b;
+  color: #fff;
+}
+
+.chip.locked::after { top: 50%; right: 4px; transform: translateY(-50%); }
+
 /* ------------------------------ scrollbar ------------------------------ */
 body::-webkit-scrollbar { width: 8px; }
 body::-webkit-scrollbar-thumb {

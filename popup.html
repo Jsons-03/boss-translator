@@ -18,6 +18,28 @@
   </header>
 
   <main class="main">
+    <section class="card" id="licCard">
+      <div class="card-title">
+        <h2>授权</h2>
+        <span class="lic-badge" id="licBadge">免费版</span>
+      </div>
+      <p class="lic-line" id="licLine">免费版：英语 / 西班牙语不限次。法语、阿拉伯语需激活码解锁。</p>
+      <label class="field">
+        <span class="label">激活码</span>
+        <span class="input-wrap">
+          <input id="licInput" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="BT1.xxxxxxxxx.yyyyyyyy">
+          <button id="licPaste" type="button" class="eye" title="从剪贴板粘贴">粘贴</button>
+        </span>
+      </label>
+      <div class="row">
+        <button id="licActivateBtn" type="button" class="btn primary small">激活</button>
+        <button id="licClearBtn" type="button" class="btn ghost small" hidden>解除本机</button>
+      </div>
+      <p class="result" id="licResult"></p>
+      <p class="hint lic-dev">本机设备码 <code id="devCode">—</code>　购买 / 续费时发给卖家，可把激活码绑定到这台机器。</p>
+    </section>
+
     <section class="card">
       <div class="card-title">
         <h2>默认目标语言</h2>
@@ -32,11 +54,11 @@
           <span class="seg-main">西班牙语</span>
           <span class="seg-sub">Español</span>
         </button>
-        <button type="button" class="seg-btn" data-value="fr">
+        <button type="button" class="seg-btn" data-value="fr" data-pro="1">
           <span class="seg-main">法语</span>
           <span class="seg-sub">Français</span>
         </button>
-        <button type="button" class="seg-btn" data-value="ar">
+        <button type="button" class="seg-btn" data-value="ar" data-pro="1">
           <span class="seg-main">阿拉伯语</span>
           <span class="seg-sub">العربية</span>
         </button>
@@ -202,8 +224,8 @@
       <div class="lang-chips" id="langChips" role="group" aria-label="启用的语言">
         <label class="chip"><input type="checkbox" value="en"><span>英语 EN</span></label>
         <label class="chip"><input type="checkbox" value="es"><span>西班牙语 ES</span></label>
-        <label class="chip"><input type="checkbox" value="fr"><span>法语 FR</span></label>
-        <label class="chip"><input type="checkbox" value="ar"><span>阿拉伯语 AR</span></label>
+        <label class="chip" data-pro="1"><input type="checkbox" value="fr"><span>法语 FR</span></label>
+        <label class="chip" data-pro="1"><input type="checkbox" value="ar"><span>阿拉伯语 AR</span></label>
       </div>
       <p class="hint">至少保留一种。只做英西的人可以把法/阿去掉，菜单更短、按键更快。</p>
     </section>

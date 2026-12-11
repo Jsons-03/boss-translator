@@ -1,4 +1,4 @@
-/* ============================ popup.js (v1.6.1) ============================ */
+/* ============================ popup.js (v1.7.0) ============================ */
 'use strict';
 
 const DEFAULTS = {
@@ -75,6 +75,14 @@ const PROVIDERS = {
 const $ = (id) => document.getElementById(id);
 
 const el = {
+  licBadge: $('licBadge'),
+  licLine: $('licLine'),
+  licInput: $('licInput'),
+  licPaste: $('licPaste'),
+  licActivateBtn: $('licActivateBtn'),
+  licClearBtn: $('licClearBtn'),
+  licResult: $('licResult'),
+  devCode: $('devCode'),
   langSeg: $('langSeg'),
   toneSeg: $('toneSeg'),
   providerGrid: $('providerGrid'),
@@ -109,8 +117,187 @@ const el = {
   saveStatus: $('saveStatus')
 };
 
-let state = { defaultLang: 'en', tone: 'casual', provider: 'deepseek' };
+let state = {
+  defaultLang: 'en',
+  tone: 'casual',
+  provider: 'deepseek',
+  lic: { pro: false, tier: 'free', seq: '', exp: '', daysLeft: 0, reason: '', deviceCode: '' }
+};
 let statusTimer = null;
+
+/* 免费 / Pro 语言划分，与 license.js、background.js 保持一致 */
+const LIC_FREE_LANGS = ['en', 'es'];
+const LIC_PRO_LANGS = ['fr', 'ar'];
+
+/** 统一的背景通信（回调 → Promise，带超时） */
+function sendBg(msg, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      resolve({ ok: false, error: '后台响应超时' });
+    }, timeoutMs || 6000);
+
+    try {
+      chrome.runtime.sendMessage(msg, (res) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        const lastErr = chrome.runtime.lastError;
+        if (lastErr) resolve({ ok: false, error: '后台无响应：' + lastErr.message });
+        else resolve(res || { ok: false, error: '后台无响应' });
+      });
+    } catch (e) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ok: false, error: '无法连接后台：' + ((e && e.message) || e) });
+    }
+  });
+}
+
+/* ------------------------------ 授权 ------------------------------ */
+function renderLicense() {
+  const lic = state.lic || {};
+  if (el.licBadge) {
+    el.licBadge.classList.remove('pro', 'warn');
+    if (lic.tamper) {
+      el.licBadge.textContent = '校验异常';
+      el.licBadge.classList.add('warn');
+    } else if (lic.pro) {
+      el.licBadge.textContent = lic.tier === 'trial' ? '试用版' : 'Pro';
+      el.licBadge.classList.add('pro');
+    } else {
+      el.licBadge.textContent = '免费版';
+    }
+  }
+
+  if (el.licLine) {
+    if (lic.pro) {
+      const exp = lic.exp
+        ? `到期 <b>${lic.exp}</b>（剩 ${lic.daysLeft} 天）`
+        : '<b>永久有效</b>';
+      el.licLine.innerHTML = `已激活 ${exp}${lic.seq ? `　·　序列 <b>${lic.seq}</b>` : ''}` +
+        `　·　可激活 ${lic.devices || 1} 台设备`;
+    } else {
+      const why = lic.tamper
+        ? '激活码校验异常（内容可能被改过）'
+        : (lic.reason && lic.reason !== 'EMPTY' ? (lic.reasonText || lic.reason) : '尚未激活');
+      el.licLine.innerHTML = `免费版：<b>英语 / 西班牙语</b>不限次　·　法语、阿拉伯语需激活码。` +
+        `<br><span class="lic-why">${why}</span>`;
+    }
+  }
+
+  if (el.devCode) el.devCode.textContent = lic.deviceCode || '—';
+  if (el.licClearBtn) el.licClearBtn.hidden = !lic.pro;
+
+  // Pro 语言上锁视觉
+  const locked = !lic.pro;
+  document.querySelectorAll('[data-pro="1"]').forEach((node) => {
+    node.classList.toggle('locked', locked);
+    if (node.tagName === 'BUTTON') node.setAttribute('aria-disabled', locked ? 'true' : 'false');
+    const box = node.querySelector ? node.querySelector('input[type="checkbox"]') : null;
+    if (box) box.disabled = locked;
+  });
+}
+
+/** 没激活时把默认语言与启用列表收回到免费语言，避免空格触发直接被闸门拦下 */
+function clampLangsToLicense() {
+  const pro = !!(state.lic && state.lic.pro);
+  if (!pro) {
+    if (LIC_PRO_LANGS.indexOf(state.defaultLang) >= 0) state.defaultLang = 'en';
+    if (el.langChips) {
+      el.langChips.querySelectorAll('input[type="checkbox"]').forEach((box) => {
+        if (LIC_PRO_LANGS.indexOf(box.value) >= 0) box.checked = false;
+      });
+      if (!readEnabledLangs().length) {
+        const en = el.langChips.querySelector('input[value="en"]');
+        if (en) en.checked = true;
+      }
+    }
+  }
+  setSeg(el.langSeg, state.defaultLang);
+  renderLicense();
+}
+
+async function loadLicense() {
+  const res = await sendBg({ type: 'LICENSE_INFO' });
+  if (res && res.ok) {
+    state.lic = {
+      pro: !!res.pro,
+      tier: res.tier || 'free',
+      seq: res.seq || '',
+      plan: res.plan || '',
+      exp: res.exp || '',
+      daysLeft: res.daysLeft || 0,
+      devices: res.devices || 1,
+      reason: res.reason || '',
+      reasonText: res.reasonText || '',
+      tamper: !!res.tamper,
+      deviceCode: res.deviceCode || ''
+    };
+  }
+  renderLicense();
+}
+
+async function onActivate() {
+  const code = String(el.licInput.value || '').trim();
+  if (!code) {
+    setResult(el.licResult, '请先粘贴激活码', 'err');
+    return;
+  }
+
+  el.licActivateBtn.disabled = true;
+  setResult(el.licResult, '校验中…', '');
+
+  const res = await sendBg({ type: 'LICENSE_ACTIVATE', code }, 10000);
+  el.licActivateBtn.disabled = false;
+
+  if (res && res.ok) {
+    setResult(el.licResult, '✓ 激活成功，法语 / 阿拉伯语已解锁', 'ok');
+    el.licInput.value = '';
+    await loadLicense();
+    clampLangsToLicense();
+    showStatus('已激活', false);
+    return;
+  }
+
+  setResult(el.licResult, '✕ ' + ((res && (res.error || res.reason)) || '激活失败'), 'err');
+}
+
+async function onClearLicense() {
+  const res = await sendBg({ type: 'LICENSE_CLEAR' }, 8000);
+  if (res && res.ok) {
+    setResult(el.licResult, '已解除本机激活，回到免费版', 'ok');
+    await loadLicense();
+    clampLangsToLicense();
+  } else {
+    setResult(el.licResult, '✕ 解除失败', 'err');
+  }
+}
+
+function onPasteLicense() {
+  const target = el.licInput;
+  const finish = (text) => {
+    if (text) {
+      target.value = String(text).trim();
+      setResult(el.licResult, '', '');
+    } else {
+      setResult(el.licResult, '剪贴板是空的，请手动粘贴', 'err');
+    }
+    target.focus();
+  };
+
+  try {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      navigator.clipboard.readText().then(finish).catch(() => finish(''));
+      return;
+    }
+  } catch (e) { /* 落到 focus 提示 */ }
+  target.focus();
+  setResult(el.licResult, '请按 Ctrl+V 粘贴', '');
+}
 
 /* ------------------------------ 语言多选 ------------------------------ */
 function readEnabledLangs() {
@@ -151,6 +338,10 @@ function bindSeg(container, key) {
   container.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
     if (!btn) return;
+    if (btn.classList.contains('locked')) {
+      showStatus('法语 / 阿拉伯语需要激活码，先在上方「授权」里激活', true);
+      return;
+    }
     state[key] = btn.dataset.value;
     setSeg(container, state[key]);
   });
@@ -211,10 +402,15 @@ function requestPermissions(origins) {
 }
 
 function collect() {
-  const enabled = readEnabledLangs();
-  const defaultLang = LANG_KEYS.indexOf(state.defaultLang) >= 0 ? state.defaultLang : 'en';
+  const pro = !!(state.lic && state.lic.pro);
+  const enabled = readEnabledLangs().filter((c) => pro || LIC_FREE_LANGS.indexOf(c) >= 0);
+  let defaultLang = LANG_KEYS.indexOf(state.defaultLang) >= 0 ? state.defaultLang : 'en';
+  if (!pro && LIC_PRO_LANGS.indexOf(defaultLang) >= 0) defaultLang = 'en';
   // 默认语言必须出现在启用列表里，否则空格触发会翻成菜单里没有的语言
-  if (enabled.indexOf(defaultLang) < 0) enabled.push(defaultLang);
+  if (enabled.indexOf(defaultLang) < 0 && (pro || LIC_FREE_LANGS.indexOf(defaultLang) >= 0)) {
+    enabled.push(defaultLang);
+  }
+  if (!enabled.length) enabled.push('en');
   enabled.sort((a, b) => LANG_KEYS.indexOf(a) - LANG_KEYS.indexOf(b));
 
   return {
@@ -341,6 +537,18 @@ async function init() {
   bindSeg(el.langSeg, 'defaultLang');
   bindSeg(el.toneSeg, 'tone');
 
+  if (el.licActivateBtn) el.licActivateBtn.addEventListener('click', onActivate);
+  if (el.licClearBtn) el.licClearBtn.addEventListener('click', onClearLicense);
+  if (el.licPaste) el.licPaste.addEventListener('click', onPasteLicense);
+  if (el.licInput) {
+    el.licInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        onActivate();
+      }
+    });
+  }
+
   if (el.langChips) {
     el.langChips.addEventListener('change', (e) => {
       const box = e.target.closest('input[type="checkbox"]');
@@ -386,7 +594,11 @@ async function init() {
   } catch (e) {
     stored = {};
   }
+
+  // 先拿授权状态，再渲染表单，避免未激活时把 fr/ar 当成可选语言
+  await loadLicense();
   apply(Object.assign({}, DEFAULTS, stored || {}));
+  clampLangsToLicense();
 }
 
 /* ------------------------------ 保存 ------------------------------ */
@@ -586,7 +798,7 @@ function adviceFor(d) {
     return '空格触发是关的：要么打开它，要么用 ' + (c.hotkey || 'Alt+T') + ' 触发。';
   }
   if (d.ok && d.el && d.el.editor === 'lexical') {
-    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.6.1）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
+    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.7.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
   }
   if (d.ok && d.el && !d.el.selectionInside) {
     return '光标不在输入框内：先在输入框里点一下，输入中文再按空格。';
@@ -627,6 +839,13 @@ function formatDiag(d) {
     ' / 翻译键 ' + (c.hotkeyEnabled ? '开(' + (c.hotkey || '') + ')' : '关') +
     ' / 换语键 ' + (c.langHotkeyEnabled ? '开(' + (c.langHotkey || '') + ')' : '关')
   );
+  if (d.lic) {
+    lines.push(
+      '授权：' + (d.lic.pro ? 'Pro' : '免费版') +
+      (d.lic.seq ? '｜序列 ' + d.lic.seq : '') +
+      '｜版本 ' + (d.version || '—')
+    );
+  }
   lines.push('建议：' + adviceFor(d));
   return lines.join('\n');
 }

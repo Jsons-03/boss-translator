@@ -769,3 +769,98 @@ p.result.diag { max-height: 120px; font-size: 10.5px; padding: 7px 8px; }
 
 .tabs { padding: 6px 10px 0; }
 .tab-btn { padding: 5px 4px; font-size: 11.5px; }
+/* ===================== v1.9.0 · 自动更新提示 ===================== */
+.update-pill {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, .45);
+  background: rgba(255, 255, 255, .18);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.update-pill:hover { background: rgba(255, 255, 255, .3); }
+.update-pill[hidden] { display: none; }
+
+.update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, .35);
+}
+
+/* 浮层：盖在标签栏与内容之上，不参与高度计算 */
+.update-pop {
+  position: absolute;
+  top: 94px;
+  left: 10px;
+  right: 10px;
+  z-index: 50;
+  padding: 12px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  box-shadow: 0 12px 28px rgba(16, 24, 40, .18);
+}
+.update-pop[hidden] { display: none; }
+
+.update-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.update-head b { font-size: 12.5px; color: #92400e; }
+
+.update-close {
+  border: 0;
+  background: transparent;
+  color: #b45309;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.update-sub {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: #92400e;
+}
+
+.update-notes {
+  margin: 0 0 8px;
+  max-height: 128px;
+  overflow-y: auto;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #fde68a;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-hint {
+  margin: 0 0 9px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #a16207;
+}
+
+.update-actions { display: flex; gap: 8px; }
+.update-actions .btn { flex: 0 0 auto; }
+
+body { position: relative; }
+.header { display: flex; align-items: center; }

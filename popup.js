@@ -1,4 +1,4 @@
-/* ============================ popup.js (v1.7.0) ============================ */
+/* ============================ popup.js (v1.8.0) ============================ */
 'use strict';
 
 const DEFAULTS = {
@@ -533,7 +533,43 @@ function apply(s) {
   el.cacheEnabled.checked = s.cacheEnabled !== false;
 }
 
+/* ------------------------------ 标签页 ------------------------------ */
+const TAB_NAMES = ['trans', 'trigger', 'api', 'lic'];
+
+function activateTab(name, persist) {
+  if (TAB_NAMES.indexOf(name) < 0) name = 'trans';
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === name);
+  });
+  document.querySelectorAll('.panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.dataset.panel === name);
+  });
+  if (!persist) return;
+  try {
+    chrome.storage.local.set({ popupTab: name });
+  } catch (e) { /* 没有 local 权限就只影响本次展示，忽略 */ }
+}
+
+function bindTabs() {
+  const bar = document.getElementById('tabs');
+  if (!bar) return;
+  bar.addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab-btn');
+    if (!btn) return;
+    activateTab(btn.dataset.tab, true);
+  });
+}
+
+async function restoreTab() {
+  try {
+    const saved = await chrome.storage.local.get({ popupTab: '' });
+    const name = saved && saved.popupTab;
+    if (name && TAB_NAMES.indexOf(name) >= 0) activateTab(name, false);
+  } catch (e) { /* 首次打开或测试环境没有 storage.local，默认「翻译」 */ }
+}
+
 async function init() {
+  bindTabs();
   bindSeg(el.langSeg, 'defaultLang');
   bindSeg(el.toneSeg, 'tone');
 
@@ -599,6 +635,7 @@ async function init() {
   await loadLicense();
   apply(Object.assign({}, DEFAULTS, stored || {}));
   clampLangsToLicense();
+  await restoreTab();
 }
 
 /* ------------------------------ 保存 ------------------------------ */
@@ -798,7 +835,7 @@ function adviceFor(d) {
     return '空格触发是关的：要么打开它，要么用 ' + (c.hotkey || 'Alt+T') + ' 触发。';
   }
   if (d.ok && d.el && d.el.editor === 'lexical') {
-    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.7.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
+    return 'Lexical 编辑器已改用「模拟粘贴」写入（v1.8.0）。若仍无变化，请刷新该页面让新版脚本生效后重试。';
   }
   if (d.ok && d.el && !d.el.selectionInside) {
     return '光标不在输入框内：先在输入框里点一下，输入中文再按空格。';

@@ -615,3 +615,157 @@ body::-webkit-scrollbar-thumb {
   border-radius: 8px;
 }
 body::-webkit-scrollbar-track { background: transparent; }
+
+/* ===================================================================
+ * v1.8.0 · 分页版：4 个标签页，每页内容一屏放得下，不用滚到底找明细
+ * =================================================================== */
+body {
+  width: 400px;
+  height: 598px;
+  max-height: 598px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.header { padding: 10px 12px 8px; flex: 0 0 auto; }
+.logo { width: 27px; height: 27px; font-size: 14px; border-radius: 8px; }
+.brand-text h1 { font-size: 14px; }
+.brand-text p { font-size: 10.5px; }
+
+.ver {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .16);
+  border: 1px solid rgba(255, 255, 255, .22);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: .2px;
+  vertical-align: 1.5px;
+}
+
+/* ------------------------------ 标签栏 ------------------------------ */
+.tabs {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 10px 0;
+  background: var(--bg);
+}
+
+.tab-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.tab-btn:hover { background: #eceff2; color: var(--text); }
+
+.tab-btn.active {
+  background: #fff;
+  color: var(--accent-dark);
+  border-color: #d7f0e3;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .08);
+}
+
+/* ------------------------------ 分页主体 ------------------------------ */
+.main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 7px 10px 6px;
+  gap: 7px;
+}
+
+.panel { display: none; }
+.panel.active { display: flex; flex-direction: column; gap: 7px; }
+
+/* 紧凑化：卡片与控件整体收一档，明细不用滚动也能看到 */
+.card { padding: 9px 10px; border-radius: 10px; }
+.card-title { margin-bottom: 8px; }
+.card-title h2 { font-size: 12px; }
+.tip { font-size: 10px; }
+
+.seg { padding: 3px; gap: 4px; }
+.seg-btn { padding: 5px 4px; }
+.seg-btn .seg-main { font-size: 12px; }
+.seg-btn .seg-sub { font-size: 10px; }
+
+.switch { padding: 6px 0; }
+.switch-text b { font-size: 12px; }
+.switch-text i { font-size: 10.5px; }
+
+.field { margin-bottom: 8px; }
+.field.inline { margin: 8px 0 4px; }
+.field.inline .label { width: 48px; font-size: 10.5px; }
+
+input[type="text"],
+input[type="password"],
+select { height: 30px; font-size: 12px; }
+.input-wrap input { padding-right: 50px; }
+.eye { top: 3px; height: 24px; }
+
+.chip { padding: 5px 9px; font-size: 11.5px; }
+.hint { margin: 6px 0 0; font-size: 10px; line-height: 1.45; }
+
+.provider-grid { gap: 5px; margin-bottom: 10px; }
+.prov-btn { padding: 6px 7px; }
+.prov-btn b { font-size: 11.5px; }
+.prov-btn i { font-size: 9.5px; }
+
+.btn { height: 30px; font-size: 12px; }
+.btn.ghost.small,
+.btn.primary.small { height: 27px; font-size: 11.5px; }
+
+p.result { margin: 6px 0 0; max-height: 64px; }
+p.result.diag { max-height: 120px; font-size: 10.5px; padding: 7px 8px; }
+
+.lic-line { margin-bottom: 8px; font-size: 11.5px; }
+.lic-dev { font-size: 10.5px; }
+
+/* ------------------------------ 底栏 ------------------------------ */
+.footer {
+  position: static;
+  flex: 0 0 auto;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.footer .btn.primary { height: 32px; padding: 0 16px; }
+
+/* 面板内的滚动条更细一点 */
+.main::-webkit-scrollbar { width: 6px; }
+.main::-webkit-scrollbar-thumb { background: #d3d7dd; border-radius: 6px; }
+.main::-webkit-scrollbar-track { background: transparent; }
+
+/* 语言四选一：4 列一行，去掉英文副标题，省出约 60px 高度 */
+#langSeg {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+#langSeg .seg-btn { padding: 7px 2px; }
+#langSeg .seg-main { font-size: 11px; letter-spacing: -.2px; }
+#langSeg .seg-sub { display: none; }
+#langSeg .seg-btn.locked::after {
+  top: 1px;
+  right: 1px;
+  font-size: 7px;
+  padding: 1px 2px;
+  border-radius: 2px;
+}
+
+.tabs { padding: 6px 10px 0; }
+.tab-btn { padding: 5px 4px; font-size: 11.5px; }

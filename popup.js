@@ -124,6 +124,7 @@ const el = {
   updateNotes: $('updateNotes'),
   updateClose: $('updateClose'),
   updateGo: $('updateGo'),
+  updateCheckNow: $('updateCheckNow'),
   updateSnooze: $('updateSnooze')
 };
 
@@ -596,11 +597,11 @@ function fillUpdatePop(info) {
   }
 }
 
-async function loadUpdate() {
+async function loadUpdate(force) {
   if (!el.updatePill) return;
   let info = null;
   try {
-    info = await chrome.runtime.sendMessage({ type: 'UPDATE_CHECK' });
+    info = await chrome.runtime.sendMessage({ type: 'UPDATE_CHECK', force: !!force });
   } catch (e) {
     return; // 查询失败就当没有更新，绝不打扰用户
   }
@@ -640,6 +641,19 @@ function bindUpdate() {
         el.updateGo.textContent = '请手动访问 ' + url;
       }
       el.updatePop.hidden = true;
+    });
+  }
+  if (el.updateCheckNow) {
+    el.updateCheckNow.addEventListener('click', async () => {
+      el.updateCheckNow.disabled = true;
+      el.updateCheckNow.textContent = '检查中…';
+      await loadUpdate(true);
+      el.updateCheckNow.disabled = false;
+      el.updateCheckNow.textContent = '立即检查';
+      if (updateInfo && !updateInfo.hasUpdate) {
+        el.updateCheckNow.textContent = '已是最新 v' + updateInfo.current;
+        setTimeout(() => { el.updateCheckNow.textContent = '立即检查'; }, 2000);
+      }
     });
   }
   if (el.updateSnooze) {

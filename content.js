@@ -37,16 +37,51 @@
     ar: { label: '阿拉伯语', code: 'AR', rtl: true }
   };
   const LANG_ORDER = ['en', 'es', 'fr', 'ar'];
+  const LIC_FREE_LANGS = ['en', 'es'];
+  const LIC_PRO_LANGS = ['fr', 'ar'];
+
+  /* 授权状态的只读镜像（由 background 写入 chrome.storage.local）。
+     这里只用来决定"菜单里该显示哪些语言"，真正拦截在 background 里。
+     UI 侧被改坏也不影响闸门，反之亦然。 */
+  let licPro = false;
+  let licSeq = '';
+  let licTier = 'free';
 
   const langLabel = (code) => (LANGS[code] && LANGS[code].label) || '英语';
   const langCode = (code) => (LANGS[code] && LANGS[code].code) || 'EN';
   const normLang = (code) => (LANGS[code] ? code : 'en');
 
-  /** 用户在设置里勾选的语言；为空时回落到全部四种，避免"没有可选项" */
+  function applyLicView(v) {
+    if (!v || typeof v !== 'object') return;
+    licPro = !!v.pro;
+    licSeq = String(v.seq || '');
+    licTier = String(v.tier || 'free');
+  }
+
+  function loadLicView() {
+    try {
+      chrome.storage.local.get('licViewV1', (data) => {
+        if (chrome.runtime.lastError) return;
+        applyLicView(data && data.licViewV1);
+      });
+      chrome.storage.local.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes.licViewV1) return;
+        applyLicView(changes.licViewV1.newValue);
+        // 掉回免费版时，把会话里临时选的 fr/ar 作废
+        if (!licPro && sessionLang && LIC_PRO_LANGS.indexOf(sessionLang) >= 0) sessionLang = null;
+      });
+    } catch (e) {
+      /* 扩展上下文失效时静默 */
+    }
+  }
+
+  /** 用户在设置里勾选的语言；未激活时自动剔除法语/阿拉伯语，为空时回落到可用语言 */
   function enabledLangs() {
     const raw = Array.isArray(cfg.enabledLangs) ? cfg.enabledLangs : [];
-    const list = LANG_ORDER.filter((c) => raw.indexOf(c) >= 0);
-    return list.length ? list : LANG_ORDER.slice();
+    let list = LANG_ORDER.filter((c) => raw.indexOf(c) >= 0);
+    if (!licPro) list = list.filter((c) => LIC_PRO_LANGS.indexOf(c) < 0);
+    if (!list.length) list = licPro ? LANG_ORDER.slice() : LIC_FREE_LANGS.slice();
+    return list;
   }
 
   const UNDO_WINDOW_MS = 5000;      // 还原窗口
@@ -70,9 +105,11 @@
   let activeEl = null;                // 最近聚焦的可编辑元素
   let sessionLang = null;             // 本页内用快捷键临时指定的目标语言
 
-  /** 当前该用的目标语言：会话内临时选择优先，其次设置里的默认值 */
+  /** 当前该用的目标语言：会话内临时选择优先，其次设置里的默认值；未激活时回落英语 */
   function currentLang() {
-    return normLang(sessionLang || cfg.defaultLang);
+    const lang = normLang(sessionLang || cfg.defaultLang);
+    if (!licPro && LIC_PRO_LANGS.indexOf(lang) >= 0) return 'en';
+    return lang;
   }
 
   /* ------------------------------ 配置同步 ------------------------------ */
@@ -1239,8 +1276,13 @@
   function buildDiagnostics() {
     const info = {
       ok: false,
-      version: '1.6.1',
+      version: '1.7.0',
       url: location.href,
+      lic: {
+        tier: licTier,
+        pro: licPro,
+        seq: licSeq          // 水印：外泄的激活码可据此追溯到持有人
+      },
       cfg: {
         spaceEnabled: !!cfg.spaceEnabled,
         suffixEnabled: !!cfg.suffixEnabled,
@@ -1303,6 +1345,7 @@
 
   function init() {
     loadConfig();
+    loadLicView();
 
     document.addEventListener('compositionstart', onCompositionStart, true);
     document.addEventListener('compositionend', onCompositionEnd, true);

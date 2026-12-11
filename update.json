@@ -1,0 +1,9 @@
+{
+  "version": "1.9.0",
+  "minVersion": "1.7.0",
+  "date": "2026-12-11",
+  "notes": "1. 新增自动检测更新：扩展图标显示 NEW，设置页右上角出现「更新」胶囊，点开可看更新说明并直达下载\n2. 装好后 30 秒先查一次，之后每 6 小时一次；也可忽略本版不再打扰\n3. 设置页仍为四标签分页版，一屏看全不用滚动",
+  "sha256": "7D1205F733E3291B90D154C0E204BFB3EFB6E4DF057B7BA0CD120BE5E6696FD8",
+  "downloadUrl": "https://github.com/Jsons-03/boss-translator/releases/download/v1.9.0/Boss-Translator-v1.9.0.zip",
+  "pageUrl": "https://github.com/Jsons-03/boss-translator/releases/tag/v1.9.0"
+}

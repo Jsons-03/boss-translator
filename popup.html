@@ -11,11 +11,29 @@
     <div class="brand">
       <div class="logo">译</div>
       <div class="brand-text">
-        <h1>Boss翻译助手 <span class="ver">v1.8.0</span></h1>
+        <h1>Boss翻译助手 <span class="ver" id="verBadge">v1.9.0</span></h1>
         <p>输入中文 · 秒变 English / Español / Français / العربية</p>
       </div>
     </div>
+    <button type="button" class="update-pill" id="updatePill" hidden title="有新版本可用">
+      <span class="update-dot"></span>更新
+    </button>
   </header>
+
+  <!-- 更新浮层：绝对定位盖在内容上，不改变原有布局高度 -->
+  <div class="update-pop" id="updatePop" hidden>
+    <div class="update-head">
+      <b id="updateTitle">发现新版本</b>
+      <button type="button" class="update-close" id="updateClose" aria-label="关闭">×</button>
+    </div>
+    <p class="update-sub" id="updateSub"></p>
+    <p class="update-notes" id="updateNotes"></p>
+    <p class="update-hint">本扩展是解压加载的，浏览器不会自动升级：下载新包后解压，覆盖原来的文件夹，再点扩展管理页的「重新加载」即可，配置与激活码都保留。</p>
+    <div class="update-actions">
+      <button type="button" class="btn primary small" id="updateGo">去下载</button>
+      <button type="button" class="btn ghost small" id="updateSnooze">本版不再提醒</button>
+    </div>
+  </div>
 
   <nav class="tabs" id="tabs" role="tablist" aria-label="设置分类">
     <button type="button" class="tab-btn active" data-tab="trans" role="tab">翻译</button>

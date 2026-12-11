@@ -1,7 +1,14 @@
 /* =========================================================================
- * background.js — MV3 Service Worker  (v1.1.0)
- * 职责：配置读取、Prompt 构建、多厂商翻译接口调用、LRU 缓存、统一错误码、消息路由。
+ * background.js — MV3 Service Worker  (v1.7.0)
+ * 职责：配置读取、Prompt 构建、多厂商翻译接口调用、LRU 缓存、统一错误码、消息路由、
+ *       许可证校验（license.js）与语言闸门。
  *
+ * 授权模型（v1.7.0 起）：
+ *   免费版 — 英语 en、西班牙语 es，功能与触发方式完全开放
+ *   Pro 版 — 追加法语 fr、阿拉伯语 ar（离线激活码解锁，见 license.js）
+ *   闸门写在 handleTranslate 的执行路径里，不是只在 popup 隐藏按钮。
+ *
+
  * 支持的接口类型：
  *   1) deepseek  — DeepSeek 官方，OpenAI 兼容（https://api.deepseek.com/v1）
  *   2) deepl     — DeepL 翻译接口（/v2/translate）
@@ -18,6 +25,12 @@
  * ========================================================================= */
 
 'use strict';
+
+/* 许可证模块：离线验签、设备绑定、三处冗余校验、水印。
+   Service Worker 是经典脚本，用 importScripts 引入，挂到 self.BossLicense。 */
+importScripts('license.js');
+
+const LIC = self.BossLicense;
 
 /* ------------------------------ 默认配置 ------------------------------ */
 const DEFAULTS = {
@@ -109,7 +122,8 @@ const ERR_MSG = {
   BAD_JSON: '接口返回内容不是合法 JSON',
   EMPTY: '接口返回内容为空',
   TOO_LONG: '文本过长（超过 5000 字符），请分段翻译',
-  BAD_RESP: '接口返回格式不符合预期'
+  BAD_RESP: '接口返回格式不符合预期',
+  LICENSE_REQUIRED: '法语 / 阿拉伯语是 Pro 功能：请在扩展设置 →「授权」里输入激活码（免费版可用英语、西班牙语）'
 };
 
 function fail(code, detail) {
@@ -172,6 +186,9 @@ chrome.runtime.onInstalled.addListener(async () => {
   } catch (e) {
     /* 忽略：不阻塞安装 */
   }
+
+  // 安装 / 升级后立刻做一次许可证校验，把快照与镜像写好（校验点 ①）
+  await refreshLicense();
 });
 
 /* --------------------------- LRU 缓存（local） --------------------------- */
@@ -212,9 +229,10 @@ function hashText(str) {
   return h.toString(36) + '-' + str.length.toString(36);
 }
 
-function cacheKey(provider, text, target, tone, model) {
+function cacheKey(provider, text, target, tone, model, licTag) {
   // PROMPT_VERSION 参与指纹：Prompt 改版后老译文不会再被命中
-  return 'k' + hashText(`${PROMPT_VERSION}\u0000${provider}\u0000${target}\u0000${tone}\u0000${model}\u0000${text}`);
+  // licTag 参与指纹（水印）：不同许可证各有独立命名空间，泄露的码可对账
+  return 'k' + hashText(`${PROMPT_VERSION}\u0000${provider}\u0000${target}\u0000${tone}\u0000${model}\u0000${licTag || 'F000000'}\u0000${text}`);
 }
 
 async function cacheGet(key) {
@@ -738,6 +756,29 @@ async function callTranslateAPI(settings, text, target, tone) {
   return callOpenAICompatible(settings, text, target, tone);
 }
 
+/* ------------------------------ 许可证 ------------------------------ */
+/** 任何异常都按免费版处理（宁可少给，不要误放） */
+async function licenseGuardSafe() {
+  try {
+    return await LIC.guard();
+  } catch (e) {
+    return { tier: 'free', pro: false, reason: 'INTERNAL', seq: '' };
+  }
+}
+
+/** 启动 / 安装时把状态快照与 UI 镜像写一次（校验点 ①） */
+async function refreshLicense() {
+  try {
+    const st = await licenseGuardSafe();
+    await LIC.publish(st);
+    return st;
+  } catch (e) {
+    return { tier: 'free', pro: false, reason: 'INTERNAL', seq: '' };
+  }
+}
+
+chrome.runtime.onStartup.addListener(() => { refreshLicense(); });
+
 /* ------------------------------ 主流程 ------------------------------ */
 async function handleTranslate(msg) {
   const text = String(msg.text || '');
@@ -748,7 +789,21 @@ async function handleTranslate(msg) {
   if (!text.trim()) return { ok: false, code: 'EMPTY_INPUT', error: '没有可翻译的内容' };
   if (text.length > 5000) return { ok: false, code: 'TOO_LONG', error: ERR_MSG.TOO_LONG };
 
-  const key = cacheKey(settings.provider, text, target, tone, settings.model);
+  /* 校验点 ②：每一次翻译请求之前都重新验签（不复用内存结果），
+     法语 / 阿拉伯语的闸门落在这里，改 UI 没用。 */
+  const lic = await licenseGuardSafe();
+  if (!LIC.langAllowed(target, lic.pro)) {
+    return {
+      ok: false,
+      code: 'LICENSE_REQUIRED',
+      error: ERR_MSG.LICENSE_REQUIRED,
+      target,
+      lic: { tier: lic.tier, seq: lic.seq || '', reason: lic.reason || '' }
+    };
+  }
+
+  const licTag = LIC.cacheTag(lic);
+  const key = cacheKey(settings.provider, text, target, tone, settings.model, licTag);
   const useCache = settings.cacheEnabled !== false && msg.noCache !== true;
 
   if (useCache) {
@@ -756,7 +811,8 @@ async function handleTranslate(msg) {
     if (hit) {
       return {
         ok: true, text: hit, target, tone, cached: true,
-        provider: settings.provider, model: settings.model
+        provider: settings.provider, model: settings.model,
+        lic: { tier: lic.tier, seq: lic.seq || '' }
       };
     }
   }
@@ -771,7 +827,8 @@ async function handleTranslate(msg) {
       tone,
       cached: false,
       provider: settings.provider,
-      model: settings.model
+      model: settings.model,
+      lic: { tier: lic.tier, seq: lic.seq || '' }
     };
   } catch (err) {
     if (err instanceof TranslateError) {
@@ -830,6 +887,76 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'GET_PROVIDERS') {
     sendResponse({ ok: true, providers: PROVIDERS });
     return;
+  }
+
+  /* ---------------- 许可证 ----------------
+     LICENSE_INFO    → 只读状态 + 本机设备短码（popup 首屏 / content 过滤语言）
+     LICENSE_VERIFY  → 试算一串码（不写入、不绑定）
+     LICENSE_ACTIVATE→ 验签通过后落盘 + 绑定 + 刷新镜像
+     LICENSE_CLEAR   → 解除本机激活 */
+  if (msg.type === 'LICENSE_INFO') {
+    (async () => {
+      const st = await licenseGuardSafe();
+      await LIC.publish(st);
+      const view = await LIC.readView();
+      let dev = '';
+      try {
+        dev = await LIC.deviceCode();
+      } catch (e) { dev = ''; }
+      sendResponse({
+        ok: true,
+        pro: !!st.pro,
+        tier: st.tier,
+        seq: st.seq || '',
+        plan: st.plan || '',
+        exp: st.exp || '',
+        daysLeft: st.daysLeft || 0,
+        devices: st.devices || 1,
+        reason: st.reason || '',
+        reasonText: st.reason ? (LIC.REASON_TEXT[st.reason] || '') : '',
+        tamper: !!st.tamper,
+        deviceCode: dev,
+        view
+      });
+    })().catch((e) => sendResponse({ ok: false, error: '后台内部错误：' + ((e && e.message) || e) }));
+    return true;
+  }
+
+  if (msg.type === 'LICENSE_VERIFY') {
+    (async () => {
+      const res = await LIC.verify(String(msg.code || ''));
+      sendResponse({
+        ok: !res.reason,
+        pro: !!res.pro,
+        reason: res.reason || '',
+        reasonText: res.reason ? (LIC.REASON_TEXT[res.reason] || '') : '',
+        seq: res.seq || '',
+        plan: res.plan || '',
+        exp: res.exp || '',
+        daysLeft: res.daysLeft || 0
+      });
+    })().catch((e) => sendResponse({ ok: false, error: '后台内部错误：' + ((e && e.message) || e) }));
+    return true;
+  }
+
+  if (msg.type === 'LICENSE_ACTIVATE') {
+    (async () => {
+      const res = await LIC.activate(String(msg.code || ''));
+      if (!res.ok) {
+        sendResponse({ ok: false, reason: res.reason || '', error: res.error || '激活失败' });
+        return;
+      }
+      const view = await LIC.readView();
+      sendResponse({ ok: true, view, state: { tier: res.state.tier, seq: res.state.seq, exp: res.state.exp, daysLeft: res.state.daysLeft } });
+    })().catch((e) => sendResponse({ ok: false, error: '后台内部错误：' + ((e && e.message) || e) }));
+    return true;
+  }
+
+  if (msg.type === 'LICENSE_CLEAR') {
+    LIC.clear()
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
   }
 
   return;

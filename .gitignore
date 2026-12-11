@@ -17,3 +17,8 @@ node_modules/
 .env
 .env.*
 *.local
+
+# 发码工具链：私钥与签发台账绝不入库
+licensing/
+keys/
+issued.json

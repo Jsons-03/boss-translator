@@ -114,8 +114,20 @@ const el = {
   diagBtn: $('diagBtn'),
   diagResult: $('diagResult'),
   saveBtn: $('saveBtn'),
-  saveStatus: $('saveStatus')
+  saveStatus: $('saveStatus'),
+
+  // v1.9.0 自动更新
+  updatePill: $('updatePill'),
+  updatePop: $('updatePop'),
+  updateTitle: $('updateTitle'),
+  updateSub: $('updateSub'),
+  updateNotes: $('updateNotes'),
+  updateClose: $('updateClose'),
+  updateGo: $('updateGo'),
+  updateSnooze: $('updateSnooze')
 };
+
+let updateInfo = null;   // 最近一次查到的版本信息
 
 let state = {
   defaultLang: 'en',
@@ -568,8 +580,83 @@ async function restoreTab() {
   } catch (e) { /* 首次打开或测试环境没有 storage.local，默认「翻译」 */ }
 }
 
+/* ------------------------------ 自动更新提示 ------------------------------ */
+function fillUpdatePop(info) {
+  if (!el.updatePop || !info) return;
+  if (el.updateTitle) el.updateTitle.textContent = info.required
+    ? '此版本已过期，请务必更新 v' + info.latest
+    : '发现新版本 v' + info.latest;
+  if (el.updateSub) {
+    el.updateSub.textContent = '当前 v' + info.current + (info.date ? ' · 新版本发布于 ' + info.date : '');
+  }
+  if (el.updateNotes) {
+    const notes = String(info.notes || '').trim();
+    el.updateNotes.textContent = notes || '本次更新包含功能改进与问题修复。';
+    el.updateNotes.hidden = false;
+  }
+}
+
+async function loadUpdate() {
+  if (!el.updatePill) return;
+  let info = null;
+  try {
+    info = await chrome.runtime.sendMessage({ type: 'UPDATE_CHECK' });
+  } catch (e) {
+    return; // 查询失败就当没有更新，绝不打扰用户
+  }
+  if (!info || !info.ok) return;
+  updateInfo = info;
+  if (info.show) {
+    el.updatePill.hidden = false;
+    el.updatePill.title = '发现新版本 v' + info.latest + '，点击查看';
+    fillUpdatePop(info);
+  } else {
+    el.updatePill.hidden = true;
+    if (el.updatePop) el.updatePop.hidden = true;
+  }
+}
+
+function bindUpdate() {
+  if (el.updatePill) {
+    el.updatePill.addEventListener('click', () => {
+      if (!el.updatePop) return;
+      if (el.updatePop.hidden) {
+        if (updateInfo) fillUpdatePop(updateInfo);
+        el.updatePop.hidden = false;
+      } else {
+        el.updatePop.hidden = true;
+      }
+    });
+  }
+  if (el.updateClose) {
+    el.updateClose.addEventListener('click', () => { el.updatePop.hidden = true; });
+  }
+  if (el.updateGo) {
+    el.updateGo.addEventListener('click', async () => {
+      const url = (updateInfo && (updateInfo.downloadUrl || updateInfo.pageUrl)) || 'https://github.com/Jsons-03/boss-translator/releases/latest';
+      try {
+        await chrome.tabs.create({ url });
+      } catch (e) {
+        el.updateGo.textContent = '请手动访问 ' + url;
+      }
+      el.updatePop.hidden = true;
+    });
+  }
+  if (el.updateSnooze) {
+    el.updateSnooze.addEventListener('click', async () => {
+      const version = (updateInfo && updateInfo.latest) || '';
+      try {
+        await chrome.runtime.sendMessage({ type: 'UPDATE_SNOOZE', version });
+      } catch (e) { /* 记不住也不影响本次隐藏 */ }
+      el.updatePop.hidden = true;
+      el.updatePill.hidden = true;
+    });
+  }
+}
+
 async function init() {
   bindTabs();
+  bindUpdate();
   bindSeg(el.langSeg, 'defaultLang');
   bindSeg(el.toneSeg, 'tone');
 
@@ -636,6 +723,8 @@ async function init() {
   apply(Object.assign({}, DEFAULTS, stored || {}));
   clampLangsToLicense();
   await restoreTab();
+  // 首屏渲染完再查更新，避免拖慢打开速度
+  loadUpdate();
 }
 
 /* ------------------------------ 保存 ------------------------------ */
